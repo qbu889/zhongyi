@@ -110,9 +110,13 @@ def _last_user_text(session, chat_id: int) -> str | None:
         .order_by(ChatMessage.id.desc()).limit(1))
 
 
-def build_retrieval_text(session, chat_id: int | None, question: str) -> str:
-    """intake 轮：原始主诉 + 问诊摘要 → 检索句。落库的仍是摘要，拼接只用于本轮。"""
-    prior = _last_user_text(session, chat_id) if chat_id else None
+def build_retrieval_text(prior: str | None, question: str) -> str:
+    """intake 轮：原始主诉 + 问诊摘要 → 检索句。落库的仍是摘要，拼接只用于本轮。
+
+    纯函数、不查库：prior 由调用方查一次，检索句与回答标题共用（同一轮只读一次库）。
+    Task 4 会包成 client.rewrite_query(build_retrieval_text(prior, question))，
+    签名保持可包裹形状。
+    """
     return f"{prior}\n{question}" if prior else question
 
 
@@ -126,10 +130,17 @@ def answer_question(session, question: str, *, session_id: int | None = None,
         session.flush()
 
     # spec §5.2：拼接只用于意图分类与检索；落库的用户消息与 QaLog.query 仍是摘要原文。
-    text = build_retrieval_text(session, chat.id, question) if intake else question
+    # prior 只查一次库，检索句与回答标题共用。
+    prior = _last_user_text(session, chat.id) if intake else None
+    text = build_retrieval_text(prior, question) if intake else question
     kind = intent_mod.classify(session, text)
     answer = _answer_struct(session, text, kind, indexer_default_embedder(), intake=intake)
     answer.intent = answer.intent or kind.value
+    # builders（A:275 / F:313）把喂进去的 query 原样写成 headline——intake 轮即拼接句，
+    # 会随 model_dump 落进 ChatMessage 被当前端回答标题渲染。intake 轮标题回到原始主诉；
+    # 拒答轮保持 REFUSAL_HEADLINE 固定文案，needs_more_info 在 intake 下不会出现。
+    if intake and answer.status != "refused":
+        answer.headline = prior or question
     # 问诊轮不吐 prose：正文会在「跳过」路径里重复播报追问（spec §4.1）。
     if answer.status != "needs_more_info":
         answer.prose = client.compose(answer)

@@ -1,5 +1,6 @@
 """M6 spec §4：A/F 门禁通过但无定方 → 自动问诊；冷拒答仍拒答，但带上问诊入口文案。"""
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -133,11 +134,43 @@ def test_stored_message_and_log_use_the_raw_summary(db_session, monkeypatch):
 
     # brief 原文漏了 role 过滤：assistant 行的 content 是 Answer 载荷、无 text 键，
     # as_string() 恒为 None 会污染断言；意图是断言「落库的用户消息」，补 role 条件。
+    # 评审 Minor 3：显式 order_by，别让 texts[-1] 依赖物理行序。
     texts = list(db_session.scalars(select(ChatMessage.content["text"].as_string())
                                     .where(ChatMessage.session_id == chat.id,
-                                           ChatMessage.role == "user")))
+                                           ChatMessage.role == "user")
+                                    .order_by(ChatMessage.id)))
     assert texts[-1] == summary
     assert [row.query for row in db_session.scalars(select(QaLog))] == [summary]
+
+
+def test_assistant_payload_does_not_leak_stitched_retrieval_text(db_session, monkeypatch):
+    """评审 Important（修复轮 1）：拼接句不得经 headline 落库、在前端可见（spec §5.2）。
+
+    照抄 builders.py:275/313 的契约——A/F 回答标题就是 service 喂进去的 query
+    （headline=query）。`_answer` 桩自带标题恰是原始主诉，不这样仿写就复现不出
+    service 编排层的泄漏；桩只钉边界件，断言全部落在 service 的落库行为上。
+    """
+    def build_syndrome_with_query_headline(_session, query, *_args, **_kwargs):
+        answer = _answer(True)
+        answer.headline = query
+        return answer
+
+    _wire(monkeypatch, decision=GateDecision(False), built=_answer(True))
+    monkeypatch.setattr("app.rag.service.builders.build_syndrome",
+                        build_syndrome_with_query_headline)
+
+    chat = _session_with(db_session, "常年喝牛奶 小腿肿痛")
+    summary = "主诉补充（问诊卡）：大便=异常（便溏）"
+    stitched = "常年喝牛奶 小腿肿痛\n" + summary
+    resp = service.answer_question(db_session, summary, session_id=chat.id,
+                                   llm=FakeLlm(), intake=True)
+
+    assistant = db_session.get(ChatMessage, resp.message_id)
+    assert assistant.role == "assistant"
+    # json.dumps 会把换行转义成反斜杠+n，故用与载荷一致的转义形态比对整段字符串。
+    payload = json.dumps(assistant.content, ensure_ascii=False)
+    assert json.dumps(stitched, ensure_ascii=False)[1:-1] not in payload
+    assert assistant.content["headline"] == "常年喝牛奶 小腿肿痛"
 
 
 # ---- Task 2 评审遗留：F 类两条新行为 + _as_intake 真实 build_followup 分支 ----

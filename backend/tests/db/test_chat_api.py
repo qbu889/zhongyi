@@ -206,8 +206,9 @@ def test_chat_accepts_intake_and_never_asks_again(indexed_client, db_session, mo
                                            ChatMessage.role == "user")
                                     .order_by(ChatMessage.id)))
     assert texts[-1] == summary
-    assert [row.query for row in db_session.scalars(select(QaLog))] == ["常年喝牛奶 小腿肿痛",
-                                                                        summary]
+    # 评审 Minor 3：显式 order_by，别让断言依赖物理行序。
+    assert [row.query for row in db_session.scalars(select(QaLog).order_by(QaLog.id))] == [
+        "常年喝牛奶 小腿肿痛", summary]
 
 
 def test_stream_accepts_intake_flag(indexed_client, monkeypatch):
