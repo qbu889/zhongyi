@@ -1062,26 +1062,7 @@ export type ChatAction =
                 )}
 ```
 
-拒答卡分支补问诊入口（Task 6 提供 `onOpenIntake` 后生效）：
-
-```tsx
-                {turn.answer?.status === "refused" && (
-                  <>
-                    <RefusalCard answer={turn.answer} question={turn.displayQuestion}
-                      onAsk={sendQuestion}
-                      onOpenIntake={turn.answer.followup.length > 0
-                        ? () => dispatch({ type: "open_intake", id: turn.id })
-                        : undefined} />
-                    {turn.intakeOpen && (
-                      <IntakeCard followup={turn.answer.followup} initialText={turn.displayQuestion}
-                        onSubmit={(summary) => sendQuestion(summary, {
-                          intake: true, display: `${turn.displayQuestion}（已补充问诊）`,
-                        })}
-                        onSkip={() => dispatch({ type: "skip_intake", id: turn.id })} />
-                    )}
-                  </>
-                )}
-```
+拒答卡的问诊入口（`onOpenIntake` / `turn.intakeOpen` 展开 `IntakeCard`）**不在本任务**——`RefusalCard` 的 `onOpenIntake` prop 到 Task 6 才存在，在这里接线会让本任务的 `npx tsc --noEmit` 直接失败。Task 5 只改：`displayQuestion` 上屏、intake 提交、跳过路径。
 
 - [ ] **Step 6: 同步 e2e 的上屏口径**
 
@@ -1111,7 +1092,8 @@ git commit -m "feat(m6): 前端透传 intake、摘要轮上屏原始主诉并补
 **Files:**
 - Modify: `frontend/components/chat/AnswerBody.tsx:30-62`
 - Modify: `frontend/components/chat/RefusalCard.tsx`
-- Modify: `frontend/tests/unit/refusal-intake.test.tsx`
+- Modify: `frontend/components/chat/ChatPanel.tsx`（拒答分支接 `onOpenIntake` + `intakeOpen`）
+- Modify: `frontend/tests/unit/refusal-intake.test.tsx`、`frontend/tests/unit/chat.test.tsx`
 - Create: `frontend/tests/unit/no-formula.test.tsx`
 - Modify: `frontend/e2e/chat.spec.ts:149-160`
 
@@ -1278,15 +1260,64 @@ export function RefusalCard({
   await expect(chips).toHaveCount(candidates.length);
 ```
 
-- [ ] **Step 6: 跑测试**
+- [ ] **Step 6: ChatPanel 接线拒答卡入口**
+
+`frontend/components/chat/ChatPanel.tsx` 把现有拒答分支换成带问诊入口的版本（`open_intake` / `intakeOpen` 已在 Task 5 落地）：
+
+```tsx
+                {turn.answer?.status === "refused" && (
+                  <>
+                    <RefusalCard answer={turn.answer} question={turn.displayQuestion}
+                      onAsk={sendQuestion}
+                      onOpenIntake={turn.answer.followup.length > 0
+                        ? () => dispatch({ type: "open_intake", id: turn.id })
+                        : undefined} />
+                    {turn.intakeOpen && (
+                      <IntakeCard followup={turn.answer.followup}
+                        initialText={turn.displayQuestion}
+                        onSubmit={(summary) => sendQuestion(summary, {
+                          intake: true, display: `${turn.displayQuestion}（已补充问诊）`,
+                        })}
+                        onSkip={() => dispatch({ type: "skip_intake", id: turn.id })} />
+                    )}
+                  </>
+                )}
+```
+
+`frontend/tests/unit/chat.test.tsx` 补一条：
+
+```ts
+  it("opens the intake card from the refusal card and submits it as an intake turn", async () => {
+    mockedStream.mockImplementation(async (_q, _sid, handlers: SseHandlers) => {
+      handlers.onDone?.({
+        ...done,
+        answer: { ...answer, intent: "A", status: "refused", sections: [], prose: "",
+                  followup: ["部位？", "寒热汗出？", "二便？"] },
+      });
+    });
+    render(<ChatPanel />);
+    await userEvent.type(screen.getByTestId("composer"), "常年喝牛奶 小腿肿痛{Enter}");
+
+    await userEvent.click(await screen.findByTestId("intake-entry"));
+    const intake = await screen.findByTestId("intake-card");
+    await userEvent.click(within(intake).getByRole("button", { name: "提交主诉补充" }));
+
+    await waitFor(() => expect(mockedStream).toHaveBeenCalledTimes(2));
+    expect(mockedStream.mock.calls[1]?.[4]).toBe(true);
+    expect(screen.getByTestId("message-user").last())
+      .toHaveTextContent("常年喝牛奶 小腿肿痛（已补充问诊）");
+  });
+```
+
+- [ ] **Step 7: 跑测试**
 
 Run: `cd frontend && npx vitest run && npx tsc --noEmit`
 Expected: PASS
 
-- [ ] **Step 7: 提交**
+- [ ] **Step 8: 提交**
 
 ```bash
-git add frontend/components/chat/AnswerBody.tsx frontend/components/chat/RefusalCard.tsx frontend/tests/unit/no-formula.test.tsx frontend/tests/unit/refusal-intake.test.tsx frontend/e2e/chat.spec.ts
+git add frontend/components/chat/AnswerBody.tsx frontend/components/chat/RefusalCard.tsx frontend/components/chat/ChatPanel.tsx frontend/tests/unit/no-formula.test.tsx frontend/tests/unit/refusal-intake.test.tsx frontend/tests/unit/chat.test.tsx frontend/e2e/chat.spec.ts
 git commit -m "feat(m6): 无定方横幅、拒答卡补充问诊入口与灰框渲染"
 ```
 
