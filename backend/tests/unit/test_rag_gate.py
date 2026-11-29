@@ -1,4 +1,5 @@
-from app.rag.gate import DISCLAIMER, decide
+from app.config import settings
+from app.rag.gate import DISCLAIMER, decide, threshold_for_backend
 from app.rag.intent import Intent
 from app.search.query import MATCH_EXACT, MATCH_VECTOR, Hit
 
@@ -21,6 +22,19 @@ def test_symptom_intent_uses_threshold():
     assert decide(Intent.syndrome, [], threshold=0.3).refused
     assert decide(Intent.syndrome, [_hit("case", MATCH_VECTOR, 0.29)], threshold=0.3).refused
     assert not decide(Intent.syndrome, [_hit("case", MATCH_VECTOR, 0.31)], threshold=0.3).refused
+
+
+def test_threshold_follows_embed_backend(monkeypatch):
+    """阈值不是全局常数：BGE-M3 的拒答样本 top1 能到 0.528（E3 实测），
+    沿用词袋的 0.30 会把拒答全放过。0.45 这一档必须由后端决定命运。"""
+    monkeypatch.setattr(settings, "embed_backend", "hashing")
+    assert threshold_for_backend() == settings.refusal_threshold
+    assert not decide(Intent.syndrome, [_hit("case", MATCH_VECTOR, 0.45)]).refused
+
+    monkeypatch.setattr(settings, "embed_backend", "bge-m3")
+    assert threshold_for_backend() == settings.refusal_threshold_bge_m3
+    assert decide(Intent.syndrome, [_hit("case", MATCH_VECTOR, 0.45)]).refused
+    assert not decide(Intent.syndrome, [_hit("case", MATCH_VECTOR, 0.6)]).refused
 
 
 def test_refusal_keeps_at_most_three_candidates():

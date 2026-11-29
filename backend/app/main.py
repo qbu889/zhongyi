@@ -1,10 +1,25 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
 from app.etl import scripts_loader  # noqa: F401  导入即完成 scripts/ 复用层装载
 
 
+@asynccontextmanager
+async def _lifespan(_app):
+    """真实 BGE-M3 在进程启动时预热：模型约 2GB，冷加载是十几秒；
+    放到首个请求里会把第一次问答拖成「看起来挂了」。默认 embedding 不触发。"""
+    from app.config import settings
+
+    if settings.embed_backend == "bge-m3":
+        from app.admin.reindex import indexer_default_embedder
+
+        indexer_default_embedder()
+    yield
+
+
 def create_app() -> FastAPI:
-    app = FastAPI(title="中医经方 RAG · M1")
+    app = FastAPI(title="中医经方 RAG · M1", lifespan=_lifespan)
 
     from app.api import acupoints as acupoints_api
     from app.api import admin as admin_api

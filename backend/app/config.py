@@ -11,11 +11,20 @@ class Settings(BaseSettings):
     )
     repo_dir: Path = Path(__file__).resolve().parents[2]
     embed_model: str = "BAAI/bge-m3"
-    refusal_threshold: float = 0.30   # D2：先用占位值，M5 由问答日志回归
+    # D2 阈值与 embedding 模型的分数分布绑定，不能一个数走到底：
+    # `hashing` 词袋的拒答 top1 最高约 0.28（E3 基线），0.30 是当时占位；
+    # 真实 BGE-M3 的 E3 实测是「拒答 top1 max=0.528 / 语义类 top1 min=0.584」，
+    # 取 0.55 作分界——下沿留 0.022、上沿留 0.034。换模型必须重测，不得沿用。
+    refusal_threshold: float = 0.30
+    refusal_threshold_bge_m3: float = 0.55
     llm_base_url: str = "https://api.openai.com/v1"
     llm_model: str = "gpt-4o-mini"
     admin_token: str = ""          # 管理端共享口令；空或过短即 fail-closed
     admin_session_ttl: int = 1800  # 登录 cookie 有效期（秒）
+    # 索引与查询共用同一个 embedder：`hashing`（默认，确定性词袋，无语义）或
+    # `bge-m3`（真实模型，需已安装 sentence-transformers）。两者切一必须重建索引，
+    # 四元组里的 embedding_model_version 会随之变成 `bge-m3`，查询侧版本不符即 503。
+    embed_backend: str = "hashing"
     llm_api_key: str = ""
 
     @property

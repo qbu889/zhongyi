@@ -20,9 +20,16 @@ class GateDecision:
     candidates: list[Hit] = field(default_factory=list)
 
 
+def threshold_for_backend(backend: str | None = None) -> float:
+    """阈值随 embedder 的分数分布走：词袋与 BGE-M3 的拒答/命中区间不重叠但量纲不同，
+    同一个 0.30 在 BGE 下会把 11 条拒答样本全部放过（E3 实测拒答 top1 高达 0.528）。"""
+    backend = settings.embed_backend if backend is None else backend
+    return settings.refusal_threshold_bge_m3 if backend == "bge-m3" else settings.refusal_threshold
+
+
 def decide(intent: Intent, hits: list[Hit], *, threshold: float | None = None,
            entity_found: bool = False) -> GateDecision:
-    threshold = settings.refusal_threshold if threshold is None else threshold
+    threshold = threshold_for_backend() if threshold is None else threshold
     if entity_found:
         return GateDecision(False)
     wanted = _EXACT_REQUIRED.get(intent)

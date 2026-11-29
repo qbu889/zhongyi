@@ -13,6 +13,7 @@
 
 import time
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any
 
 from sqlalchemy import select, update
@@ -198,8 +199,24 @@ def run_reindex(session: Session, embedder=None, *,
     )
 
 
+@lru_cache(maxsize=2)
+def _bge_m3_embedder(model_name: str):
+    """BGE-M3 进程内单例：模型约 2GB，逐请求构造会把每次问答都拖成冷启动。"""
+    from app.embed.embedder import BgeM3Embedder
+
+    return BgeM3Embedder(model_name)
+
+
 def indexer_default_embedder():
-    """默认走确定性 fake：真实 BGE-M3 需要显式开启，避免误拉 torch（全局约束）。"""
+    """索引侧与查询侧共用的默认 embedder（`search()`、`answer_question()`、reindex）。
+
+    默认走确定性 fake：单测与 CI 不得下载/加载模型（全局约束）。真实语义检索必须
+    显式设 `EMBED_BACKEND=bge-m3` 并已安装 sentence-transformers；切后端后旧索引的
+    `embedding_model_version` 对不上，查询会以 503 `embedding_mismatch` 显式失败，
+    必须重建索引（管理端「强制重建」或 `python -m evals.run --embedder bge-m3 --reindex`）。
+    """
+    if settings.embed_backend == "bge-m3":
+        return _bge_m3_embedder(settings.embed_model)
     from app.embed.embedder import HashingEmbedder
 
     return HashingEmbedder()

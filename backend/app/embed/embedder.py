@@ -51,9 +51,12 @@ class BgeM3Embedder:
     version = "bge-m3"
 
     def __init__(self, model_name: str = "BAAI/bge-m3"):
-        if os.getenv("ZY_ALLOW_INTEGRATION") != "1":
+        from app.config import settings   # 延迟导入：避免 embed 模块与 config 的循环依赖
+
+        if os.getenv("ZY_ALLOW_INTEGRATION") != "1" and settings.embed_backend != "bge-m3":
             raise RuntimeError(
-                "BgeM3Embedder 会下载模型，单测禁用。集成用例请设 ZY_ALLOW_INTEGRATION=1")
+                "BgeM3Embedder 会下载模型，单测禁用。集成用例请设 ZY_ALLOW_INTEGRATION=1；"
+                "运行时请在环境里设 EMBED_BACKEND=bge-m3")
         from sentence_transformers import SentenceTransformer   # 延迟导入，避免拖慢单测
 
         self._model = SentenceTransformer(model_name)
