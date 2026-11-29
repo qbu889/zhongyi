@@ -91,7 +91,108 @@ def test_entity_refusal_gets_no_followup(db_session, monkeypatch):
 def test_intake_round_never_asks_again(db_session, monkeypatch):
     _wire(monkeypatch, decision=GateDecision(False), built=_answer(False))
     chat = _session_with(db_session, "常年喝牛奶 小腿肿痛")
+    # 钉住前提：该摘要本身不触发「泛泛主诉早退」分支（build_followup 为空，
+    # 问诊卡带具体症状词），所以本用例真实守的是 _as_intake 的 formula_resolved 门；
+    # 泛泛分支的 `not intake` 门由 test_intake_round_vague_summary_pins_vague_gate 钉住。
+    # 若未来 build_followup 对该摘要变为非空，此断言会炸响而非静默退化。
+    assert builders.build_followup("主诉补充（问诊卡）：脉=异常（脉沉）") == []
     ans = service.answer_question(db_session, "主诉补充（问诊卡）：脉=异常（脉沉）",
                                   session_id=chat.id, llm=FakeLlm(), intake=True).answer
     assert ans.status == "answered"
     assert ans.formula_resolved is False
+
+
+# ---- Task 3：intake 契约与检索上下文拼接（spec §5.2） ----
+
+def test_intake_query_carries_original_complaint(db_session, monkeypatch):
+    captured: list[str] = []
+    _wire(monkeypatch, decision=GateDecision(False), built=_answer(True))
+    monkeypatch.setattr("app.rag.service.retriever.search",
+                        lambda _s, q, **k: captured.append(q) or SimpleNamespace(hits=[]))
+    chat = ChatSession()
+    db_session.add(chat)
+    db_session.flush()
+    db_session.add(ChatMessage(session_id=chat.id, role="user",
+                               content={"text": "常年喝牛奶 小腿肿痛"}))
+    db_session.flush()
+
+    service.answer_question(db_session, "主诉补充（问诊卡）：大便=异常（便溏）",
+                            session_id=chat.id, llm=FakeLlm(), intake=True)
+    assert captured, "intake 轮必须检索"
+    assert "常年喝牛奶 小腿肿痛" in captured[0]
+    assert "大便=异常（便溏）" in captured[0]
+
+
+def test_stored_message_and_log_use_the_raw_summary(db_session, monkeypatch):
+    _wire(monkeypatch, decision=GateDecision(False), built=_answer(True))
+    chat = ChatSession()
+    db_session.add(chat)
+    db_session.flush()
+    summary = "主诉补充（问诊卡）：脉=异常（脉沉）"
+    service.answer_question(db_session, summary, session_id=chat.id, llm=FakeLlm(), intake=True)
+
+    # brief 原文漏了 role 过滤：assistant 行的 content 是 Answer 载荷、无 text 键，
+    # as_string() 恒为 None 会污染断言；意图是断言「落库的用户消息」，补 role 条件。
+    texts = list(db_session.scalars(select(ChatMessage.content["text"].as_string())
+                                    .where(ChatMessage.session_id == chat.id,
+                                           ChatMessage.role == "user")))
+    assert texts[-1] == summary
+    assert [row.query for row in db_session.scalars(select(QaLog))] == [summary]
+
+
+# ---- Task 2 评审遗留：F 类两条新行为 + _as_intake 真实 build_followup 分支 ----
+
+def _wire_composite(monkeypatch, *, decision, built=None):
+    """F 类不依赖真实语料的方名命中：classify 钉成 composite、mentions 打桩为 {}。"""
+    monkeypatch.setattr("app.rag.service.intent_mod.classify",
+                        lambda *a, **k: Intent.composite)
+    monkeypatch.setattr("app.rag.service.intent_mod.mentions", lambda *a, **k: {})
+    monkeypatch.setattr("app.rag.service.gate.decide", lambda *a, **k: decision)
+    if built is not None:
+        built.intent = "F"
+        monkeypatch.setattr("app.rag.service.builders.build_composite",
+                            lambda *a, **k: built)
+
+
+def test_composite_refusal_stays_refused_with_followup(db_session, monkeypatch):
+    _wire_composite(monkeypatch, decision=GateDecision(True, "below_threshold", []))
+    ans = service.answer_question(db_session, "咳嗽气喘以及乏力", llm=FakeLlm()).answer
+    assert ans.status == "refused" and ans.intent == "F"
+    assert ans.sections == []             # FR-3：拒答不编造正文
+    assert ans.followup                   # 拒答卡必须带「补充问诊再查」入口
+    assert ans.followup == builders.DEFAULT_FOLLOWUP
+
+
+def test_composite_missing_formula_turns_into_intake(db_session, monkeypatch):
+    _wire_composite(monkeypatch, decision=GateDecision(False), built=_answer(False))
+    ans = service.answer_question(db_session, "咳嗽气喘以及乏力", llm=FakeLlm()).answer
+    assert ans.status == "needs_more_info"
+    assert ans.headline == service.INTAKE_HEADLINE
+    assert ans.formula_resolved is False
+    assert ans.sections and ans.prose == ""
+    assert list(db_session.scalars(select(QaLog)))[0].refused is False   # spec §8
+
+
+def test_as_intake_uses_nonempty_build_followup_and_keeps_sections(db_session, monkeypatch):
+    # 泛泛主诉走 composite（syndrome 会被早退分支截住，到不了 _as_intake）：
+    # 前提钉住——build_followup("我不舒服") 非空，本用例验的是首个操作数，不是回落。
+    assert builders.build_followup("我不舒服")
+    _wire_composite(monkeypatch, decision=GateDecision(False), built=_answer(False))
+    ans = service.answer_question(db_session, "我不舒服", llm=FakeLlm()).answer
+    assert ans.status == "needs_more_info"
+    assert ans.followup == builders.DEFAULT_FOLLOWUP
+    assert ans.sections                   # 「跳过」路径要能复用载荷
+
+
+def test_intake_round_vague_summary_pins_vague_gate(db_session, monkeypatch):
+    # 无历史可拼 → 检索句即摘要本身；摘要触发「泛泛主诉早退」分支
+    # （build_followup 非空），真实钉住 kind==syndrome and not intake 的 `not intake` 门。
+    assert builders.build_followup("我不舒服")
+    _wire(monkeypatch, decision=GateDecision(False), built=_answer(False))
+    ans = service.answer_question(db_session, "我不舒服", llm=FakeLlm(), intake=True).answer
+    assert ans.status == "answered"
+    assert ans.formula_resolved is False  # 前提：无门则必进 needs_more_info
+
+    # 对照组：同一句不带 intake → 早退分支生效，needs_more_info 且无 sections
+    control = service.answer_question(db_session, "我不舒服", llm=FakeLlm()).answer
+    assert control.status == "needs_more_info" and control.sections == []

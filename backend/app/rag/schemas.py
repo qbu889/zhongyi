@@ -48,6 +48,9 @@ def citation_from_hit(h) -> Citation:
 class ChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=500)
     session_id: int | None = None
+    # M6：问诊摘要回填轮。True 时服务端把「上一条用户消息 + 摘要」拼成检索句，
+    # 并且该轮不再自动进入 needs_more_info（spec §5.1/§5.3）。
+    intake: bool = False
 
 
 class ChatResponse(BaseModel):

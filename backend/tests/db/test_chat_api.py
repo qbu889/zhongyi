@@ -167,3 +167,62 @@ def test_sse_reports_index_error_as_event(client):
         events = _events("".join(r.iter_text()))
     assert events and events[0][0] == "error"
     assert events[0][1]["code"] == "index_not_ready"
+
+
+# ---- Task 3：ChatRequest.intake 契约 ----
+
+def _spy_search(monkeypatch, real_search):
+    """包一层真检索：intake 轮必须把原始主诉带进检索句，否则 API 透传就是假绿。"""
+    captured: list[str] = []
+
+    def spy(session, query, **kwargs):
+        captured.append(query)
+        return real_search(session, query, **kwargs)
+
+    monkeypatch.setattr("app.rag.service.retriever.search", spy)
+    return captured
+
+
+def test_chat_accepts_intake_and_never_asks_again(indexed_client, db_session, monkeypatch):
+    from app.db.models import ChatMessage, QaLog
+    from app.search import retriever as retriever_mod
+    from sqlalchemy import select
+
+    first = indexed_client.post("/api/chat",
+                                json={"question": "常年喝牛奶 小腿肿痛"}).json()
+    sid = first["session_id"]
+    captured = _spy_search(monkeypatch, retriever_mod.search)
+    summary = "主诉补充（问诊卡）：大便=异常（便溏）"
+    resp = indexed_client.post("/api/chat",
+                               json={"question": summary, "session_id": sid, "intake": True})
+    assert resp.status_code == 200
+    assert captured, "intake 轮必须检索"
+    assert all("常年喝牛奶 小腿肿痛" in q for q in captured)   # 拼接进入检索
+    # intake 轮绝不自动进入 needs_more_info（spec §5.1/§5.3）
+    assert resp.json()["answer"]["status"] in ("answered", "refused")
+    # spec §5.2：落库的是摘要原文，拼接只用于检索（只取 user 行，assistant 行无 text 键）
+    texts = list(db_session.scalars(select(ChatMessage.content["text"].as_string())
+                                    .where(ChatMessage.session_id == sid,
+                                           ChatMessage.role == "user")
+                                    .order_by(ChatMessage.id)))
+    assert texts[-1] == summary
+    assert [row.query for row in db_session.scalars(select(QaLog))] == ["常年喝牛奶 小腿肿痛",
+                                                                        summary]
+
+
+def test_stream_accepts_intake_flag(indexed_client, monkeypatch):
+    from app.search import retriever as retriever_mod
+
+    first = indexed_client.post("/api/chat",
+                                json={"question": "常年喝牛奶 小腿肿痛"}).json()
+    captured = _spy_search(monkeypatch, retriever_mod.search)
+    with indexed_client.stream("POST", "/api/chat/stream", json={
+            "question": "主诉补充（问诊卡）：大便=异常（便溏）",
+            "session_id": first["session_id"], "intake": True}) as r:
+        assert r.status_code == 200
+        events = _events("".join(r.iter_text()))
+    names = [name for name, _ in events]
+    assert names[0] == "meta" and names[-1] == "done"
+    meta = events[0][1]
+    assert meta["status"] in ("answered", "refused")
+    assert captured and all("常年喝牛奶 小腿肿痛" in q for q in captured)

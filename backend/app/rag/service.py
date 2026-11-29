@@ -103,21 +103,36 @@ def _answer_struct(session, question: str, kind: intent_mod.Intent, embedder,
     return answer
 
 
+def _last_user_text(session, chat_id: int) -> str | None:
+    return session.scalar(
+        select(ChatMessage.content["text"].as_string())
+        .where(ChatMessage.session_id == chat_id, ChatMessage.role == "user")
+        .order_by(ChatMessage.id.desc()).limit(1))
+
+
+def build_retrieval_text(session, chat_id: int | None, question: str) -> str:
+    """intake 轮：原始主诉 + 问诊摘要 → 检索句。落库的仍是摘要，拼接只用于本轮。"""
+    prior = _last_user_text(session, chat_id) if chat_id else None
+    return f"{prior}\n{question}" if prior else question
+
+
 def answer_question(session, question: str, *, session_id: int | None = None,
                     llm=None, intake: bool = False) -> ChatResponse:
+    client = llm or llm_mod.get_llm()
     chat = session.get(ChatSession, session_id) if session_id else None
     if chat is None:
         chat = ChatSession()
         session.add(chat)
         session.flush()
 
-    kind = intent_mod.classify(session, question)
-    answer = _answer_struct(session, question, kind, indexer_default_embedder(),
-                            intake=intake)
+    # spec §5.2：拼接只用于意图分类与检索；落库的用户消息与 QaLog.query 仍是摘要原文。
+    text = build_retrieval_text(session, chat.id, question) if intake else question
+    kind = intent_mod.classify(session, text)
+    answer = _answer_struct(session, text, kind, indexer_default_embedder(), intake=intake)
     answer.intent = answer.intent or kind.value
     # 问诊轮不吐 prose：正文会在「跳过」路径里重复播报追问（spec §4.1）。
     if answer.status != "needs_more_info":
-        answer.prose = (llm or llm_mod.get_llm()).compose(answer)
+        answer.prose = client.compose(answer)
     else:
         answer.prose = ""
 
@@ -142,9 +157,10 @@ def _stream_error(exc: Exception) -> dict:
 
 
 def stream_events(session, question: str, *, session_id: int | None = None,
-                  llm=None, chunk_size: int = 20):
+                  llm=None, chunk_size: int = 20, intake: bool = False):
     try:
-        resp = answer_question(session, question, session_id=session_id, llm=llm)
+        resp = answer_question(session, question, session_id=session_id, llm=llm,
+                               intake=intake)
         # 先提交：客户端中断时该轮仍可在历史中回放
         session.commit()
         answer = resp.answer

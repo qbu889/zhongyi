@@ -97,7 +97,8 @@ def delete_session(session_id: int, session: Session = Depends(get_session)):
 @router.post("", response_model=ChatResponse)
 def chat(payload: ChatRequest, session: Session = Depends(get_session)):
     try:
-        resp = answer_question(session, payload.question, session_id=payload.session_id)
+        resp = answer_question(session, payload.question, session_id=payload.session_id,
+                               intake=payload.intake)
     except retriever.IndexNotReady:
         raise HTTPException(409, detail={"code": "index_not_ready",
                                          "message": "索引尚未构建，请先调用 /api/admin/reindex"})
@@ -124,6 +125,6 @@ def history(session_id: int, session: Session = Depends(get_session)):
 def chat_stream(payload: ChatRequest, session: Session = Depends(get_session)):
     def gen():
         yield from stream_events(session, payload.question,
-                                 session_id=payload.session_id)
+                                 session_id=payload.session_id, intake=payload.intake)
 
     return StreamingResponse(gen(), media_type="text/event-stream")
