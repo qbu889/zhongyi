@@ -20,12 +20,26 @@ _KINDS = {
 }
 _ENTITY_KIND = {intent_mod.Intent.formula: "formula", intent_mod.Intent.herb: "herb"}
 
+INTAKE_HEADLINE = "信息还不够，先按十问补充："
 
-def _refusal(hits) -> Answer:
-    return Answer(intent="", status="refused", headline=gate.REFUSAL_HEADLINE,
-                  candidates=[builders.citation_from_hit(h) for h in hits[:3]],
-                  disclaimer=gate.DISCLAIMER,
-                  top_score=max((h.score for h in hits), default=None))
+
+def _as_intake(answer: Answer, question: str) -> Answer:
+    """把「有证据但定不出方」的回答改写成问诊轮：载荷保留，正文不吐（spec §4.1）。"""
+    answer.status = "needs_more_info"
+    answer.headline = INTAKE_HEADLINE
+    answer.followup = builders.build_followup(question) or list(builders.DEFAULT_FOLLOWUP)
+    return answer
+
+
+def _refusal(hits, *, question: str = "", kind: intent_mod.Intent | None = None) -> Answer:
+    answer = Answer(intent="", status="refused", headline=gate.REFUSAL_HEADLINE,
+                    candidates=[builders.citation_from_hit(h) for h in hits[:3]],
+                    disclaimer=gate.DISCLAIMER,
+                    top_score=max((h.score for h in hits), default=None))
+    # 拒答卡上的「补充问诊再查」入口只在 A/F 可用：实体类问句补问也救不回来。
+    if kind in (intent_mod.Intent.syndrome, intent_mod.Intent.composite):
+        answer.followup = builders.build_followup(question) or list(builders.DEFAULT_FOLLOWUP)
+    return answer
 
 
 def _case_by_number(session, question: str):
@@ -35,21 +49,22 @@ def _case_by_number(session, question: str):
     return session.scalar(select(Case).where(Case.no == no))
 
 
-def _answer_struct(session, question: str, kind: intent_mod.Intent, embedder) -> Answer:
+def _answer_struct(session, question: str, kind: intent_mod.Intent, embedder,
+                   *, intake: bool = False) -> Answer:
     if kind == intent_mod.Intent.case:
         case = _case_by_number(session, question)
         if case is None:
             hits = retriever.search(session, question, kinds={"case"}, top=3,
                                     embedder=embedder).hits
-            return _refusal(hits)
+            return _refusal(hits, question=question, kind=kind)
         return builders.build_case(session, case.id)
 
-    if kind == intent_mod.Intent.syndrome:
+    if kind == intent_mod.Intent.syndrome and not intake:
         followup = builders.build_followup(question)
         if followup:
             return Answer(intent=kind.value, status="needs_more_info",
-                          headline="信息还不够，先按十问补充：",
-                          followup=followup, disclaimer=gate.DISCLAIMER)
+                          headline=INTAKE_HEADLINE, followup=followup,
+                          disclaimer=gate.DISCLAIMER)
 
     found = intent_mod.mentions(session, question)
     kinds = _KINDS[kind]
@@ -60,12 +75,16 @@ def _answer_struct(session, question: str, kind: intent_mod.Intent, embedder) ->
                                      embedder=embedder).hits
         decision = gate.decide(kind, hits + case_hits)
         if decision.refused:
-            return _refusal(decision.candidates or case_hits)
-        return builders.build_syndrome(session, question, hits, case_hits)
+            return _refusal(decision.candidates or case_hits, question=question, kind=kind)
+        answer = builders.build_syndrome(session, question, hits, case_hits)
+        # 门禁放行但 builder 定不出结构化经方 → 进问诊，不把语义近邻当辨证结论端出去。
+        if answer.formula_resolved is False and not intake:
+            return _as_intake(answer, question)
+        return answer
 
     decision = gate.decide(kind, hits, entity_found=_ENTITY_KIND.get(kind) in found)
     if decision.refused:
-        return _refusal(decision.candidates)
+        return _refusal(decision.candidates, question=question, kind=kind)
     if kind == intent_mod.Intent.formula:
         answer = builders.build_formula(session, found["formula"][0])
         answer.top_score = max((h.score for h in hits), default=None)
@@ -78,11 +97,14 @@ def _answer_struct(session, question: str, kind: intent_mod.Intent, embedder) ->
         return builders.build_acupoints(session, builders.clean_symptom_query(question), hits)
     case_hits = retriever.search(session, question, kinds={"case"}, top=3,
                                  embedder=embedder).hits
-    return builders.build_composite(session, question, hits, case_hits, found=found)
+    answer = builders.build_composite(session, question, hits, case_hits, found=found)
+    if answer.formula_resolved is False and not intake:
+        return _as_intake(answer, question)
+    return answer
 
 
 def answer_question(session, question: str, *, session_id: int | None = None,
-                    llm=None) -> ChatResponse:
+                    llm=None, intake: bool = False) -> ChatResponse:
     chat = session.get(ChatSession, session_id) if session_id else None
     if chat is None:
         chat = ChatSession()
@@ -90,9 +112,14 @@ def answer_question(session, question: str, *, session_id: int | None = None,
         session.flush()
 
     kind = intent_mod.classify(session, question)
-    answer = _answer_struct(session, question, kind, indexer_default_embedder())
+    answer = _answer_struct(session, question, kind, indexer_default_embedder(),
+                            intake=intake)
     answer.intent = answer.intent or kind.value
-    answer.prose = (llm or llm_mod.get_llm()).compose(answer)
+    # 问诊轮不吐 prose：正文会在「跳过」路径里重复播报追问（spec §4.1）。
+    if answer.status != "needs_more_info":
+        answer.prose = (llm or llm_mod.get_llm()).compose(answer)
+    else:
+        answer.prose = ""
 
     session.add(ChatMessage(session_id=chat.id, role="user", content={"text": question}))
     msg = ChatMessage(session_id=chat.id, role="assistant", content=answer.model_dump())
