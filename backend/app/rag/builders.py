@@ -16,6 +16,13 @@ from app.search import query as qmod
 from app.search.query import MATCH_EXACT, Hit
 
 _INCOMPLETE_HINT = "本方剂量不完全可执行（含非 exact 药味）"
+RELATED_TITLE = "相关条文（语义近邻，未构成辨证）"
+NO_FORMULA_LINES = ["本地库未定出对应经方"]
+DEFAULT_FOLLOWUP = [
+    "主要不适在哪个部位？（头项/胸胁/脘腹/四肢/全身）",
+    "有无恶寒发热、汗出、口渴？大便、小便与平时相比如何？",
+    "睡眠、胃口、精神怎样？起病多久了？",
+]
 _DOSE_STATE_LABELS = {"approx": "近似", "count_only": "仅计数",
                       "absent": "未记载", "unknown_unit": "未换算"}
 
@@ -214,9 +221,7 @@ def build_followup(query: str) -> list[str]:
     core = _FILLER.sub("", qmod.normalize_query(query))
     if core and _VAGUE_WORDS.sub("", core):
         return []
-    return ["主要不适在哪个部位？（头项/胸胁/脘腹/四肢/全身）",
-            "有无恶寒发热、汗出、口渴？大便、小便与平时相比如何？",
-            "睡眠、胃口、精神怎样？起病多久了？"]
+    return list(DEFAULT_FOLLOWUP)
 
 
 def _treatment_section(session, formula_ids: list[int]) -> tuple[Section | None, bool | None]:
@@ -238,8 +243,6 @@ def _treatment_section(session, formula_ids: list[int]) -> tuple[Section | None,
 
 def build_syndrome(session, query: str, hits, case_hits) -> Answer:
     case_hit = next((h for h in case_hits if h.ref_type == "case" and h.score >= 0.30), None)
-    sections = [Section(title="辨证", lines=[f"{h.title}：{h.snippet}" for h in hits[:3]]
-                        or ["本地库未检索到对应条文"])]
     citations = [citation_from_hit(h) for h in hits[:3]]
     treatment = None
     dose_complete = None
@@ -249,22 +252,29 @@ def build_syndrome(session, query: str, hits, case_hits) -> Answer:
             session, list(case.treatment_formula_ids or []))
         citations.insert(0, Citation(ref_type="case", ref_id=case.id, title=case.no,
                                      anchor=anchor_mod.case_anchor(case.no)))
-        if case.tips:
-            sections.append(Section(title="调护", lines=[case.tips]))
     else:
         # 没有够分的医案时，只认整名精确的方剂 hit；向量近邻不能当作定方依据
         formula_hit = next((h for h in hits if h.ref_type == "formula"
                             and h.match == MATCH_EXACT), None)
         if formula_hit is not None:
             treatment, dose_complete = _treatment_section(session, [formula_hit.ref_id])
-    if treatment is None:
-        # 语料事实：部分医案只写方名不给结构化 formula_id 时不造方
-        treatment = Section(title="定方", lines=["本条未落到结构化方剂"])
-    sections.insert(1, treatment)
+
+    # 定不出方时，Top-3 只是语义近邻，不能顶着「辨证」的名义端出去（M6 spec §7）。
+    resolved = treatment is not None
+    sections = [Section(title="辨证" if resolved else RELATED_TITLE,
+                        lines=[f"{h.title}：{h.snippet}" for h in hits[:3]]
+                        or ["本地库未检索到对应条文"])]
+    if resolved:
+        sections.insert(1, treatment)
+    else:
+        sections.insert(1, Section(title="定方", lines=list(NO_FORMULA_LINES)))
+    if case_hit is not None and case.tips:
+        sections.append(Section(title="调护", lines=[case.tips]))
     if dose_complete is False:
         sections.append(Section(title="提示", lines=[_INCOMPLETE_HINT]))
     return Answer(intent="A", headline=query, sections=sections, citations=citations,
                   dose_complete=dose_complete, disclaimer=DISCLAIMER,
+                  formula_resolved=resolved,
                   top_score=_top_score(hits, case_hits))
 
 
@@ -272,12 +282,15 @@ def build_composite(session, query: str, hits, case_hits, found=None) -> Answer:
     """组合问句：实体用 mentions 解析（整句检索命中不了「桂枝汤配合风池穴」里的正名）。"""
     found = intent_mod.mentions(session, query) if found is None else found
     syndrome = build_syndrome(session, query, hits, case_hits)
-    sections = [Section(title="辨证", lines=syndrome.sections[0].lines)]
+    # F 类只认「组成」里点名的方；辨证链内部定出但没展示的方不算定出（spec §5.4）。
+    resolved = "formula" in found
+    sections = [Section(title="辨证" if resolved else RELATED_TITLE,
+                        lines=syndrome.sections[0].lines)]
     citations = list(syndrome.citations)
 
     dose_complete = None
     # 辨证链的定方剂量不在组合段展示，只有「组成」里点名的方参与 dose_complete。
-    if "formula" in found:
+    if resolved:
         built = build_formula(session, found["formula"][0])
         sections.append(Section(title="组成", lines=built.sections[0].lines))
         citations.extend(built.citations)
@@ -299,4 +312,5 @@ def build_composite(session, query: str, hits, case_hits, found=None) -> Answer:
         sections.append(Section(title="提示", lines=[_INCOMPLETE_HINT]))
     return Answer(intent="F", headline=query, sections=sections, citations=citations,
                   dose_complete=dose_complete, disclaimer=DISCLAIMER,
+                  formula_resolved=resolved,
                   top_score=_top_score(hits, case_hits))

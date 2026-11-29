@@ -34,6 +34,9 @@ class Answer(BaseModel):
     general_note: str | None = None    # D1：非本库内容只允许进此字段，M3 恒为 None
     disclaimer: str = ""
     prose: str = ""
+    # M6：A/F 是否落到结构化经方。None=不适用（B/C/D/E 与拒答），
+    # False=检索到了但定不出方（交给 service 决定是否进入问诊）。
+    formula_resolved: bool | None = None
     top_score: float | None = None
 
 
