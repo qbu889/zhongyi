@@ -496,7 +496,7 @@ git commit -m "feat(m6): A/F 无定方自动进入问诊，冷拒答保留拒答
 
 **Interfaces:**
 - Consumes: `ChatMessage.content["text"]`、`service._answer_struct(..., intake=...)`
-- Produces: `ChatRequest.intake: bool`；`service.answer_question(session, question, *, session_id=None, llm=None, intake=False)`；`service.stream_events(session, question, *, session_id=None, llm=None, chunk_size=20, intake=False)`；`service.build_retrieval_text(session, chat_id: int | None, question: str) -> str`（本任务只做规则拼接，模型润色在 Task 4 接入）
+- Produces: `ChatRequest.intake: bool`；`service.answer_question(session, question, *, session_id=None, llm=None, intake=False)`；`service.stream_events(session, question, *, session_id=None, llm=None, chunk_size=20, intake=False)`；`service.build_retrieval_text(prior: str | None, question: str) -> str`（不查库的纯函数；查库由 `answer_question` 用 `_last_user_text` 做一次，`prior` 同时供检索句与 `headline` 使用。本任务只做规则拼接，模型润色在 Task 4 接入）
 
 - [ ] **Step 1: 写失败测试（追加到 `test_chat_intake.py`）**
 
@@ -568,9 +568,12 @@ def _last_user_text(session, chat_id: int) -> str | None:
         .order_by(ChatMessage.id.desc()).limit(1))
 
 
-def build_retrieval_text(session, chat_id: int | None, question: str) -> str:
-    """intake 轮：原始主诉 + 问诊摘要 → 检索句。落库的仍是摘要，拼接只用于本轮。"""
-    prior = _last_user_text(session, chat_id) if chat_id else None
+def build_retrieval_text(prior: str | None, question: str) -> str:
+    """intake 轮：原始主诉 + 问诊摘要 → 检索句。纯函数，不查库。
+
+    落库的仍是摘要，拼接只用于本轮的分类与检索；headline 由调用方用同一个 prior 覆写，
+    避免拼接句经 builders 写进 assistant 载荷（spec §5.2）。
+    """
     return f"{prior}\n{question}" if prior else question
 ```
 
@@ -586,10 +589,13 @@ def answer_question(session, question: str, *, session_id: int | None = None,
         session.add(chat)
         session.flush()
 
-    text = build_retrieval_text(session, chat.id, question) if intake else question
+    prior = _last_user_text(session, chat.id) if intake else None
+    text = build_retrieval_text(prior, question) if intake else question
     kind = intent_mod.classify(session, text)
     answer = _answer_struct(session, text, kind, indexer_default_embedder(), intake=intake)
     answer.intent = answer.intent or kind.value
+    if intake and answer.status != "refused":
+        answer.headline = prior or question
     if answer.status != "needs_more_info":
         answer.prose = client.compose(answer)
     else:
@@ -779,20 +785,14 @@ class OpenAiCompatibleLlm:
 
 - [ ] **Step 4: service 接入润色与灰框**
 
-`backend/app/rag/service.py` 的 `build_retrieval_text` 改为接收 client（Task 3 的规则拼接保留，模型只在有 key 时增益）：
+Task 3 修复轮把 `build_retrieval_text` 定成了**不查库的纯函数**（`service.py:113-120`，签名 `(prior, question)`），`answer_question` 只读一次 `prior` 并同时用于检索句与 `headline`。本任务在这个既有形态上包一层润色，**不要把查库职责加回签名**：
 
 ```python
-def build_retrieval_text(session, chat_id: int | None, question: str, client) -> str:
-    """intake 轮：原始主诉 + 问诊摘要 → 检索句；有 key 时让模型润色一句。
-
-    落库的仍是摘要本身，拼接与润色只作用于本轮检索。
-    """
-    prior = _last_user_text(session, chat_id) if chat_id else None
-    combined = f"{prior}\n{question}" if prior else question
-    return client.rewrite_query(combined)
+    prior = _last_user_text(session, chat.id) if intake else None
+    text = client.rewrite_query(build_retrieval_text(prior, question)) if intake else question
 ```
 
-`answer_question` 内对应改为 `text = build_retrieval_text(session, chat.id, question, client) if intake else question`。
+`FakeLlm.rewrite_query` 恒等返回，所以无 key 时行为与 Task 3 完全一致；`headline` 覆写（`answer.headline = prior or question`）保持在 `_answer_struct` 之后、`compose` 之前，不受润色影响。
 
 prose 之后触发灰框：
 
