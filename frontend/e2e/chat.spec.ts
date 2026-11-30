@@ -130,6 +130,7 @@ test("医案回答与抽屉原文", async ({ page }) => {
     .toHaveAttribute("href", /\/cases\/\d+/);
 });
 
+// 尾部已按 M6 spec §4.1 修正：点候选 chip 后「门禁通过但定不出经方」→ needs_more_info 问诊卡，旧「answered 正文」期望是被规格变更作废的 M4 实测行为，非放宽。
 test("拒答卡：无自由发挥、兜底按钮置灰、候选 chips 对齐后端", async ({ page, request }) => {
   await ask(page, "乳腺癌靶向药有哪些");
   const refusal = page.getByTestId("refusal-card");
@@ -157,14 +158,32 @@ test("拒答卡：无自由发挥、兜底按钮置灰、候选 chips 对齐后�
   const chipTitles = (await chips.allInnerTexts()).map((title) => title.trim());
   expect(chipTitles).toEqual(candidates.map((item: { title: string }) => item.title));
 
-  // 点击候选 chip 会以该标题发起新一轮：多出一条用户消息，且新轮进入 answered 正文
-  // （首个候选是 framework 精确命中项，实测 status=answered）。
+  // 点击候选 chip 会以该标题发起新一轮：多出一条用户消息，内容等于被点的标题。
+  // M6 spec §4.1（行为变更，spec §11 第 1 条）：首个候选（实测 `问21（妇科/疑难类）`）
+  // 「门禁通过但定不出结构化经方」→ 该轮 status=needs_more_info + 问诊卡，
+  // 不再像 M4 那样直接进 answered 正文——旧断言因规格变更作废，此处按新规格改断言。
   const firstTitle = chipTitles[0];
   const userTurns = await page.getByTestId("message-user").count();
   await chips.first().click();
   await expect(page.getByTestId("message-user")).toHaveCount(userTurns + 1);
   await expect(page.getByTestId("message-user").last()).toContainText(firstTitle);
-  await expect(page.getByTestId("answer-body")).toBeVisible({ timeout: 30_000 });
+  // §4.1：无定方轮上屏的是问诊卡，正文一律不渲染（不把隐藏的 sections 当回答端出来）。
+  await expect(page.getByTestId("intake-card")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("answer-body")).toHaveCount(0);
+
+  // 契约钉在后端载荷上，不只赌界面：从已落定的会话 URL 回读历史。
+  // stream_events 先 commit 再吐 done（service.py「先提交：客户端中断时该轮仍可在历史中回放」），
+  // 故问诊卡可见时新一轮 assistant 消息必已落库，无需轮询。
+  const historyAfter = await (await request.get(`/api/chat/${sessionId}`)).json();
+  const latestAssistant = [...historyAfter.messages].reverse()
+    .find((item: { role: string }) => item.role === "assistant");
+  expect(latestAssistant, "chip 新一轮的 assistant 消息要落库").toBeTruthy();
+  expect(latestAssistant?.content?.status,
+    "§4.1：门禁通过但定不出经方 → needs_more_info，不是 answered").toBe("needs_more_info");
+  expect(latestAssistant?.content?.followup,
+    "§4.1：followup 为三条问诊问题").toHaveLength(3);
+  expect(latestAssistant?.content?.formula_resolved,
+    "§4.1：该轮必须如实标记未定出结构化经方").toBe(false);
 });
 
 test("问诊卡：键盘选择并提交", async ({ page }) => {

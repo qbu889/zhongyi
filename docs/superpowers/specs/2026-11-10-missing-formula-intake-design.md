@@ -253,7 +253,7 @@ class LlmClient(Protocol):
 
 ## 11. 验收标准
 
-- [x] A/F「门禁通过但无定方」不再返回 `answered`，也不展示未标注的「辨证」；（M6 无 key 真机 curl：`常年喝牛奶 小腿肿痛` → `needs_more_info` + `formula_resolved=false` + 保留 sections 标题为「相关条文（语义近邻，未构成辨证）」；前端不展示未标注辨证由 `tests/unit/no-formula.test.tsx` 覆盖。详见 §14）
+- [x] A/F「门禁通过但无定方」不再返回 `answered`，也不展示未标注的「辨证」；（M6 无 key 真机 curl：`常年喝牛奶 小腿肿痛` → `needs_more_info` + `formula_resolved=false` + 保留 sections 标题为「相关条文（语义近邻，未构成辨证）」；前端不展示未标注辨证由 `tests/unit/no-formula.test.tsx` 覆盖；Round 3 起 e2e `chat.spec.ts` 拒答卡用例尾部（点候选 chip 轮）也按 §4.1 断言 `intake-card` 可见 + `answer-body` 计数 0 + 后端载荷 `status/followup/formula_resolved` 并真跑通过。详见 §14）
 - [x] 问诊提交使用原始主诉 + 摘要重查，且该轮不二次追问；（M6 无 key 真机 curl：intake 轮 `headline=常年喝牛奶 小腿肿痛`、`followup=0`、`status=answered`；历史落库为摘要原文，拼接检索句不落库。详见 §14）
 - [x] 冷拒答行为与 FR-3 完全不变；（M6 无 key 真机 curl：`乳腺癌靶向药有哪些` → `refused` + `sections=[]` + 候选 3 + `general_note=null`；`test_chat_api.py` 该用例未放宽。详见 §14）
 - [x] 模型只出现在检索句润色与 `general_note`，不进入 `sections/citations/定方`；（无 key 轮已证 `sections/citations/定方` 全为本地库内容、`general_note=null`；模型出现在这两处的正向接线由 Task 4 单测覆盖，有 key 真机轮未执行）
@@ -311,19 +311,23 @@ status=refused  intent=A  formula_resolved=null  general_note=null  prose=""  se
 ```
 `sections=[]`、候选 ≤3、无灰框——FR-3 语义完全不变；`followup` 仅为拒答卡「补充问诊再查」显式入口填充，不自动展开（§4.2）。
 
-### 14.3 e2e 与浏览器 UI（Round 2 真跑，2026-11-30）
+### 14.3 e2e 与浏览器 UI（Round 2 真跑 + Round 3 期望对齐与运维坑补记，2026-11-30）
 
 **运维坑一（Round 1 根因，已由环境修复）**：上一轮 e2e/UI 全部阻塞的根因是前端 dev 启动时漏设 `BACKEND_ORIGIN`，Next 的 `/api/*` 代理回落到默认 `http://localhost:8000`（本机一个无关长期应用占用的端口），`/api/chat`、`/sessions` 全 500。本轮控制器已以 `BACKEND_ORIGIN=http://127.0.0.1:8001` 重启前端，代理实测通畅。**这一条可复发，跑 e2e 前必须先确认前端代理指向 8001。**
 
-**运维坑二（本轮新发现，已修配置）**：重启后的进程是 `next dev --port 3000`（绑定 `*:3000`，无 `--hostname`）。Next 16.4.3 dev 对 Host 为 `127.0.0.1` 的请求拦 dev 资源：HTML 能出，但 `/_next/*` 分块 404、HMR WebSocket 握手被拒 → React 永不 hydrate → 页面能渲染却完全不交互。`playwright.config.ts` 的 `FRONTEND_ORIGIN` 原值 `http://127.0.0.1:3000` 因此首条用例必红（问题文本停在 composer 里发不出去）。本轮将其改为 `http://localhost:3000`（一行寻址配置，**未触碰任何断言**），与验收约束「浏览器一律走 localhost:3000」对齐。对照证据：同一 Playwright 脚本 `127.0.0.1:3000` 下 `intent-badge/answer-body` 全为 0、`localhost:3000` 下全部出现。注意：配置里 webServer 的 `--hostname 127.0.0.1` 启动路径本轮无法在不杀现有进程的前提下复验，CI 全新起服场景留待下次。
+**运维坑二（本轮新发现，已修配置）**：重启后的进程是 `next dev --port 3000`（绑定 `*:3000`，无 `--hostname`）。Next 16.4.3 dev 对 Host 为 `127.0.0.1` 的请求拦 dev 资源：HTML 能出，但 `/_next/*` 分块 404、HMR WebSocket 握手被拒 → React 永不 hydrate → 页面能渲染却完全不交互。`playwright.config.ts` 的 `FRONTEND_ORIGIN` 原值 `http://127.0.0.1:3000` 因此首条用例必红（问题文本停在 composer 里发不出去）。本轮将其改为 `http://localhost:3000`（一行寻址配置，**未触碰任何断言**），与验收约束「浏览器一律走 localhost:3000」对齐。Round 3 复核：`FRONTEND_ORIGIN` 是普通导出常量、从不读环境变量（改前改后都不存在环境变量分支），默认值确为 `http://localhost:3000` 而非 `127.0.0.1`；与改前唯一差异就是这次刻意的 host 替换，`baseURL`/webServer 探活均随它，保持现状即最小形态。`next.config.ts` 与 `lib/api.ts` 的 `BACKEND_ORIGIN ?? "http://localhost:8000"` 兜底未动。对照证据：同一 Playwright 脚本 `127.0.0.1:3000` 下 `intent-badge/answer-body` 全为 0、`localhost:3000` 下全部出现。注意：配置里 webServer 的 `--hostname 127.0.0.1` 启动路径本轮无法在不杀现有进程的前提下复验，CI 全新起服场景留待下次。
 
-**e2e 结果**：`PW_BROWSER_CHANNEL=chrome npx playwright test e2e/chat.spec.ts` → **8 条中 7 通过、1 失败**（serial 套件跑到第 5 条中止，第 6–8 条单独补跑全绿）：
-- ✓ 状态机、进度、角标与抽屉 / 方剂卡与详情页剂量一致 / 剂量诚实 / 医案回答与抽屉原文（套件内 1–4，36.6s 含失败条）
-- ✘ `chat.spec.ts:133 拒答卡：无自由发挥、兜底按钮置灰、候选 chips 对齐后端`，失败在 :167 `await expect(page.getByTestId("answer-body")).toBeVisible()`（element(s) not found，30s）。定位（只读，未改断言）：该用例点击 `candidates[0]`（实测标题 `问21（妇科/疑难类）`）后断言「新轮进入 answered 正文」——这是 M4 时代的实测行为；M6 之后该标题问句走「门禁通过但定不出经方 → 自动问诊」，后端实测返回 `status=needs_more_info`、`followup=3`、`sections=['相关条文（语义近邻，未构成辨证）','定方']`（session 45 第 2 轮回读证实），前端正确地展示了问诊卡。**行为符合 §11 第 1 条，是 e2e 尾部断言未随 M6 规格更新**（M6 各轮从未真跑过这条 e2e 所以没暴露）。按约束不自行改断言，报告待裁决。
-- ✓（单独补跑）问诊卡：键盘选择并提交 (439ms) / 会话：URL 落定、回放与删除 (807ms) / 新会话：真实浏览器里清空转录并重启会话机制 (717ms)
+**e2e 结果（Round 3 终态，2026-11-30）**：`PW_BROWSER_CHANNEL=chrome npx playwright test e2e/chat.spec.ts` → 套件内 **1–6 全绿（含改后 5，21.3s 跑到第 7 条）**；第 7 条「会话：URL 落定、回放与删除」红在**与 M6 无关的侧栏 50 条上限**（见下文运维坑四）；6–8 单独补跑全绿（问诊卡 368ms / 会话 URL 945ms / 新会话 817ms）。
+- ✓ 状态机、进度、角标与抽屉 / 方剂卡与详情页剂量一致 / 剂量诚实 / 医案回答与抽屉原文 / 问诊卡：键盘选择并提交。
+- ✓ `chat.spec.ts:134 拒答卡：无自由发挥、兜底按钮置灰、候选 chips 对齐后端`——**Round 2 报的 :167 失败已按裁决在 Round 3 收口**：那条「点候选 chip 后新轮进入 answered 正文」是 M4 时代的实测断言，M6 §4.1 规定「门禁通过但定不出结构化经方」→ `status=needs_more_info` + 问诊卡、不再直接给 answered 正文（§11 第 1 条），旧期望因**规格变更**作废（不是放宽：Round 3 把断言改为净增强——`intake-card` 可见、`answer-body` 计数为 0，并从会话 URL 回读 `/api/chat/{id}` 把契约钉在后端载荷上：最后一条 assistant `content.status=="needs_more_info"`、`followup.length==3`、`formula_resolved==false`）。改后套件内 664ms、单跑 757ms 全绿。
+- ✘→（环境阻塞）`chat.spec.ts:212 会话：URL 落定、回放与删除`：断言 `toHaveCount(before-1)` 在 `zhongyi_e2e` 会话总数越过侧栏 `getSessions(50)` 显示上限后必红（删一条后第 51 条顶上，计数恒为 50）。用例逻辑本身无问题——**单跑（48 条存量）945ms 绿**。属第 4 个运维坑，处置见下。
+
+**运维坑四（Round 3 新发现·会话累积）**：每轮完整 e2e 会净增约 7–9 个会话且从不清理；`zhongyi_e2e` 存量到 48 时，套件跑到第 7 条时列表行数 ≥ 51，侧栏封顶 50 → `before-1` 断言数学上不可满足。Round 2 之所以没暴露，是因为套件在第 5 条就中止、第 7 条只是单跑。处置：Round 3 已删除本轮各次运行自建的会话（ids 51–57、59、61–63、64–70、72–73），库回到 48 条历史存量；**需运维清理 ≥7 条历史会话（或给用例加自带清理）后整套才能稳定 8/8**。会话清理属数据操作，未获点名授权前不代删。
+
+**运维坑五（Round 3 新发现·后端 PG 连接泄漏，已就地恢复）**：`app/db/session.py::get_session` 每请求 `create_engine` 且不 dispose，长跑 8001 后 100 条 idle 连接把 PG `max_connections` 占满——症状是 `/healthz` 仍 200 而所有 DB 路由 500、`psql` 报 `too many clients`（本轮 11:36 起 e2e 首条即红即此因）。处置：SIGTERM 全部 100 条 **idle** 的 `postgres: linziwang zhongyi_e2e` 后端进程（只杀 8001 进程持有的泄漏 DB 连接，未动 postmaster、未重启/kill 8001/3000），后端立即恢复。**根因在后端代码，建议单列工单**（共享 engine/连接池，或至少 dispose）。
 
 **UI 真机验收（Playwright + 系统 Chrome，`http://localhost:3000/chat`，全程无 JS/网络错误）**，逐步实际观察：
-1. 输入「常年喝牛奶 小腿肿痛」Enter → 出现 `intake-card`（h3=「补充问诊信息」，followup 3 条逐字上屏）；后端该轮 `headline=信息还不够，先按十问补充：` 在载荷里，但 UI 的 needs_more_info 轮只渲染问诊卡+followup，该固定文案**未单独上屏**（如实记录，非本轮改动引入）。
+1. 输入「常年喝牛奶 小腿肿痛」Enter → 出现 `intake-card`（h3=「补充问诊信息」，followup 3 条逐字上屏）；后端该轮 `headline=信息还不够，先按十问补充：` 在载荷里，但 UI 的 needs_more_info 轮只渲染问诊卡+followup，该固定文案**未单独上屏**（如实记录，非本轮改动引入）。Round 3 判断：§4.1 原文把 `headline` 列在「包装后的 `needs_more_info` **载荷**」字段清单里（连同 followup/sections/prose），属 API 契约而非渲染要求；§10 验收 2 也只要求「出现问诊卡，页面不出现『辨证：问21…』」。载荷契约已由 e2e 回读与 §14.2 curl 钉死，**不上屏不构成规格缺口**；是否补渲染属 Task 5/6 已收口的前端口径，记为可选优化项，不动组件。
 2. 七条基准 tab 选「大便=异常」（`aria-checked=true`）并在补充说明填「便溏」；十问 tab 选「冷=异常」。
 3. 点「提交主诉补充」→ URL 落定 `/chat/50`；摘要轮用户消息上屏为「常年喝牛奶 小腿肿痛（已补充问诊）」（Task 5 displayQuestion 口径），落库的是摘要原文 `主诉补充（问诊卡）：\n基准：大便=异常（便溏）\n十问：冷=异常`（`GET /api/chat/50` 复核）。
 4. 最终轮断言上屏：横幅 `no-formula-note` 文本逐字=`本地库未定出对应经方` ✓；段标题 `相关条文（语义近邻，未构成辨证）` ✓；无 key → 无灰框（「通用框架说明（非本库内容）：」不存在）✓；提交后 `intake-card` 数量=0 ✓。
@@ -350,3 +354,5 @@ export LLM_API_KEY=… LLM_BASE_URL=… LLM_MODEL=…
 - `merge_hits` 通道优先级截断导致字面命中被饿死。
 - 语义验收 `test_semantic_acceptance_with_bge_m3` 的 `杏核仁`（第 15）、`麻黄`（第 19）两条期望仍红；短症状 `眩晕` top1 0.526 仍低于 0.55 被拒。
 - `general_note` 的反幻觉只有 prompt 约束，无机制性校验（§6.3 残余风险）。
+- **（Round 3 新增）`app/db/session.py::get_session` 每请求新建 `create_engine` 且不 dispose**：长跑后 100 条 idle PG 连接占满 `max_connections`，8001 所有 DB 路由 500（§14.3 运维坑五）。本轮靠 SIGTERM 泄漏的 idle 后端进程就地恢复，代码修复另列工单。
+- **（Round 3 新增）e2e 会话累积撞侧栏 50 条显示上限**：`chat.spec.ts` 会话删除用例的 `before-1` 断言在存量 >42 时套件内必红（§14.3 运维坑四）。需运维清理历史 e2e 会话，或给用例加自带清理（改断言属后续任务，本轮未动）。
