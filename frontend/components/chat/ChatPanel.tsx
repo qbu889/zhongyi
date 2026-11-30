@@ -134,19 +134,25 @@ export function ChatPanel({
                       onOpenIntake={turn.answer.followup.length > 0
                         ? () => dispatch({ type: "open_intake", id: turn.id })
                         : undefined} />
-                    {turn.intakeOpen && (
+                    {/* M6 Task 6 修复轮 1（评审裁决 1）：skip/submit 只置 intakeSkipped/intakeSubmitted
+                        而不复位 intakeOpen，故本卡必须自己收起——否则 refused 轮的表单常开，
+                        「补充问诊再查」还能重复 open_intake。 */}
+                    {turn.intakeOpen && !turn.intakeSkipped && !turn.intakeSubmitted && (
                       <IntakeCard followup={turn.answer.followup}
                         initialText={turn.displayQuestion}
-                        onSubmit={(summary) => sendQuestion(summary, {
-                          intake: true, display: `${turn.displayQuestion}（已补充问诊）`,
-                        })}
+                        onSubmit={(summary) => {
+                          dispatch({ type: "submit_intake", id: turn.id });
+                          sendQuestion(summary, {
+                            intake: true, display: `${turn.displayQuestion}（已补充问诊）`,
+                          });
+                        }}
                         onSkip={() => dispatch({ type: "skip_intake", id: turn.id })} />
                     )}
                   </>
                 )}
                 {turn.answer?.status === "needs_more_info"
                   && !turn.intakeSkipped && !turn.intakeSubmitted && (
-                  <IntakeCard followup={turn.answer.followup} initialText={turn.question}
+                  <IntakeCard followup={turn.answer.followup} initialText={turn.displayQuestion}
                     onSubmit={(summary) => {
                       // 提交后清空卡片，摘要作为新的用户消息重新进入辨证链（spec §8.4）。
                       dispatch({ type: "submit_intake", id: turn.id });
@@ -158,14 +164,19 @@ export function ChatPanel({
                     }}
                     onSkip={() => dispatch({ type: "skip_intake", id: turn.id })} />
                 )}
-                {turn.intakeSkipped && (
+                {/* M6 Task 6 修复轮 1（评审裁决 2/3）：skip 兜底渲染（提示条 + 第二张拒答卡）
+                    按 spec §4.3 只服务 needs_more_info 轮——refused 轮上面已经有自己的拒答卡，
+                    再补一张就是双卡；而那句「以下辨证仅供参考」在 refused 轮下面根本没有辨证，
+                    挂上去是假陈述。文案本身逐字不动。 */}
+                {turn.intakeSkipped && turn.answer && turn.answer.status === "needs_more_info" && (
                   <p data-testid="intake-skip-note"
                     className="mt-2 rounded border border-dashed border-line bg-ink/5 p-2 text-xs text-ink/70">
                     基于不完整信息，以下辨证仅供参考
                   </p>
                 )}
                 {/* 跳过问诊且 sections 为空才退回拒答卡（spec §4.3 兜底条件）。 */}
-                {turn.intakeSkipped && turn.answer && turn.answer.sections.length === 0
+                {turn.intakeSkipped && turn.answer && turn.answer.status === "needs_more_info"
+                  && turn.answer.sections.length === 0
                   && turn.answer.candidates.length > 0 && (
                   <RefusalCard answer={turn.answer} question={turn.displayQuestion}
                     onAsk={sendQuestion} />

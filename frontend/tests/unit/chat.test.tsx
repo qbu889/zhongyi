@@ -297,6 +297,64 @@ describe("ChatPanel", () => {
       .toHaveTextContent("常年喝牛奶 小腿肿痛（已补充问诊）");
   });
 
+  // M6 Task 6 修复轮 1（Important，评审裁决 1/2/3）：refused 轮从拒答卡展开问诊卡后点「跳过」，
+  // 状态必须收口成一张拒答卡。brief Step 6 的旧 JSX 里 IntakeCard 只看 intakeOpen、skip 兜底
+  // 拒答卡与「基于不完整信息」提示条都不看 status，于是同一轮会叠出「原拒答卡 + 提示条 +
+  // 兜底第二张拒答卡」且表单常开——spec §4.3 的兜底渲染本来只服务 needs_more_info 轮。
+  it("collapses back to a single refusal card when the refusal-card intake is skipped", async () => {
+    mockedStream.mockImplementation(async (_q, _sid, handlers: SseHandlers) => {
+      handlers.onDone?.({
+        ...done,
+        answer: { ...answer, intent: "A", status: "refused", sections: [], prose: "",
+                  followup: ["部位？", "寒热汗出？", "二便？"],
+                  candidates: [{ ref_type: "case", ref_id: 99, title: "问99", anchor: "a", snippet: "" }] },
+      });
+    });
+    render(<ChatPanel />);
+    await userEvent.type(screen.getByTestId("composer"), "常年喝牛奶 小腿肿痛{Enter}");
+
+    await userEvent.click(await screen.findByTestId("intake-entry"));
+    expect(await screen.findByTestId("intake-card")).toBeInTheDocument();
+    await userEvent.click(within(screen.getByTestId("intake-card"))
+      .getByRole("button", { name: "跳过，直接看回答" }));
+
+    // 只有一张拒答卡：skip 兜底分支不得为 refused 轮再画一张。
+    expect(screen.getAllByTestId("refusal-card")).toHaveLength(1);
+    // 表单收起，且 refused 轮下面没有辨证，故不得出现「基于不完整信息」提示条。
+    expect(screen.queryByTestId("intake-card")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("intake-skip-note")).not.toBeInTheDocument();
+  });
+
+  // 同一条收口口径的提交路径：onSubmit 必须 dispatch submit_intake，否则旧轮问诊卡永远挂在
+  // 拒答卡下方（intakeOpen 无人复位）。
+  it("collapses the refusal-card intake once the summary is submitted", async () => {
+    let calls = 0;
+    mockedStream.mockImplementation(async (_q, _sid, handlers: SseHandlers) => {
+      calls += 1;
+      handlers.onDone?.(calls === 1
+        ? {
+          ...done,
+          answer: { ...answer, intent: "A", status: "refused", sections: [], prose: "",
+                    followup: ["部位？", "寒热汗出？", "二便？"],
+                    candidates: [{ ref_type: "case", ref_id: 99, title: "问99", anchor: "a", snippet: "" }] },
+        }
+        : done);
+    });
+    render(<ChatPanel />);
+    await userEvent.type(screen.getByTestId("composer"), "常年喝牛奶 小腿肿痛{Enter}");
+
+    await userEvent.click(await screen.findByTestId("intake-entry"));
+    const intake = await screen.findByTestId("intake-card");
+    const appetite = within(intake).getByRole("radiogroup", { name: "胃口" });
+    await userEvent.click(within(appetite).getByRole("radio", { name: "正常" }));
+    await userEvent.click(within(intake).getByRole("button", { name: "提交主诉补充" }));
+
+    await waitFor(() => expect(mockedStream).toHaveBeenCalledTimes(2));
+    expect(mockedStream.mock.calls[1]?.[4]).toBe(true);
+    expect(screen.queryByTestId("intake-card")).not.toBeInTheDocument();
+    expect(screen.getAllByTestId("refusal-card")).toHaveLength(1);
+  });
+
   // M6 评审修复轮 1（Important 1）：手动「重试」必须与自动重试同口径带上本轮的 intake 标记。
   // 摘要轮失败后若重试不带 intake=true，服务端会把整段摘要当新主诉再追问一次——
   // 正是 spec §5.1 引入 intake 要消灭的「二次追问」循环。
