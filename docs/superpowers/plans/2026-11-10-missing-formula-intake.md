@@ -1056,11 +1056,14 @@ export type ChatAction =
                 {turn.intakeSkipped && turn.answer && turn.answer.sections.length > 0 && (
                   <AnswerBody answer={turn.answer} onOpenCitation={setActiveCitation} />
                 )}
-                {turn.intakeSkipped && turn.answer && turn.answer.sections.length === 0 && (
+                {turn.intakeSkipped && turn.answer && turn.answer.sections.length === 0
+                  && turn.answer.candidates.length > 0 && (
                   <RefusalCard answer={turn.answer} question={turn.displayQuestion}
                     onAsk={sendQuestion} />
                 )}
 ```
+
+两处重试按钮（error / interrupted 分支）必须带着本轮的 intake 标记重发，否则摘要轮一旦断线，重试就变成「不带标记的摘要请求」，服务端会再次追问——正是 spec §5.1 引入 intake 要消灭的循环。做法：`Turn` 增加 `intake: boolean`（`send` action 由 `options.intake` 写入，`history.ts` 无法从落库数据还原，按 `question.startsWith("主诉补充（问诊卡）：")` 反推），重试改成 `sendQuestion(turn.question, { intake: turn.intake })`。
 
 拒答卡的问诊入口（`onOpenIntake` / `turn.intakeOpen` 展开 `IntakeCard`）**不在本任务**——`RefusalCard` 的 `onOpenIntake` prop 到 Task 6 才存在，在这里接线会让本任务的 `npx tsc --noEmit` 直接失败。Task 5 只改：`displayQuestion` 上屏、intake 提交、跳过路径。
 
