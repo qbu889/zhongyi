@@ -114,8 +114,8 @@ def build_retrieval_text(prior: str | None, question: str) -> str:
     """intake 轮：原始主诉 + 问诊摘要 → 检索句。落库的仍是摘要，拼接只用于本轮。
 
     纯函数、不查库：prior 由调用方查一次，检索句与回答标题共用（同一轮只读一次库）。
-    Task 4 会包成 client.rewrite_query(build_retrieval_text(prior, question))，
-    签名保持可包裹形状。
+    Task 4 起调用点包成 client.rewrite_query(build_retrieval_text(prior, question))，
+    签名保持可包裹形状、不回流查库职责。
     """
     return f"{prior}\n{question}" if prior else question
 
@@ -131,8 +131,10 @@ def answer_question(session, question: str, *, session_id: int | None = None,
 
     # spec §5.2：拼接只用于意图分类与检索；落库的用户消息与 QaLog.query 仍是摘要原文。
     # prior 只查一次库，检索句与回答标题共用。
+    # Task 4（spec §6.2）：intake 轮在拼接句上再包一层润色；FakeLlm 恒等返回，
+    # 无 key 时行为与纯拼接完全一致，build_retrieval_text 保持不查库的纯函数签名。
     prior = _last_user_text(session, chat.id) if intake else None
-    text = build_retrieval_text(prior, question) if intake else question
+    text = client.rewrite_query(build_retrieval_text(prior, question)) if intake else question
     kind = intent_mod.classify(session, text)
     answer = _answer_struct(session, text, kind, indexer_default_embedder(), intake=intake)
     answer.intent = answer.intent or kind.value
@@ -146,6 +148,11 @@ def answer_question(session, question: str, *, session_id: int | None = None,
         answer.prose = client.compose(answer)
     else:
         answer.prose = ""
+
+    # spec §6.3：灰框只在「问诊轮 + 仍定不出方/仍拒答」时出现，冷拒答不生成，
+    # 避免把零证据问句变成模型自由回答。内容只进 general_note，不进 sections/citations。
+    if intake and (answer.status == "refused" or answer.formula_resolved is False):
+        answer.general_note = client.general_note(text, answer)
 
     session.add(ChatMessage(session_id=chat.id, role="user", content={"text": question}))
     msg = ChatMessage(session_id=chat.id, role="assistant", content=answer.model_dump())

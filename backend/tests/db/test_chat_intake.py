@@ -229,3 +229,83 @@ def test_intake_round_vague_summary_pins_vague_gate(db_session, monkeypatch):
     # 对照组：同一句不带 intake → 早退分支生效，needs_more_info 且无 sections
     control = service.answer_question(db_session, "我不舒服", llm=FakeLlm()).answer
     assert control.status == "needs_more_info" and control.sections == []
+
+
+# ---- Task 4：检索句润色与 general_note 灰框触发（spec §6.3） ----
+
+class _NoteLlm(FakeLlm):
+    def __init__(self):
+        self.note_calls = 0
+
+    def general_note(self, query, answer):
+        self.note_calls += 1
+        return "通用框架说明：还需观察汗出与二便；请及时面诊。"
+
+
+def test_note_only_on_intake_round(db_session, monkeypatch):
+    from app.db.models import ChatSession
+
+    _wire(monkeypatch, decision=GateDecision(False), built=_answer(False))
+    llm = _NoteLlm()
+    cold = service.answer_question(db_session, "常年喝牛奶 小腿肿痛", llm=llm).answer
+    assert cold.status == "needs_more_info" and cold.general_note is None
+    assert llm.note_calls == 0
+
+    chat = ChatSession()
+    db_session.add(chat)
+    db_session.flush()
+    db_session.add(ChatMessage(session_id=chat.id, role="user",
+                               content={"text": "常年喝牛奶 小腿肿痛"}))
+    db_session.flush()
+    # brief 原文两轮共用同一个 built 桩：冷轮的 _as_intake 就地改写该对象，
+    # 暖轮拿到的桩已带 needs_more_info，`warm.status == "answered"` 必红。
+    # 生产里 build_syndrome 每轮新建 Answer，不存在共享突变——这里重接一个
+    # 新桩复刻生产语义，断言本身一字未改（评审前请核对本注释与提交信息）。
+    _wire(monkeypatch, decision=GateDecision(False), built=_answer(False))
+    warm = service.answer_question(db_session, "主诉补充（问诊卡）：脉=异常（脉沉）",
+                                   session_id=chat.id, llm=llm, intake=True).answer
+    assert warm.status == "answered"
+    assert warm.formula_resolved is False
+    assert warm.general_note.startswith("通用框架说明")
+    assert llm.note_calls == 1
+    # D1 红线（spec §6.3）：灰框文案只允许落在 general_note，不得混进 prose/sections。
+    assert "通用框架说明" not in warm.prose
+    assert "通用框架说明" not in "".join(l for sec in warm.sections for l in sec.lines)
+
+
+def test_cold_refusal_gets_no_note(db_session, monkeypatch):
+    _wire(monkeypatch, decision=GateDecision(True, "below_threshold", []), built=_answer(False))
+    llm = _NoteLlm()
+    ans = service.answer_question(db_session, "乳腺癌靶向药有哪些", llm=llm).answer
+    assert ans.status == "refused" and ans.general_note is None
+    assert llm.note_calls == 0
+
+
+def test_intake_refusal_gets_note(db_session, monkeypatch):
+    # spec §5.3/§10 边界：intake 轮仍被门禁拒绝 → refused + 灰框（冷拒答的对照面）。
+    # brief Step 5 未列此例，按 spec 验收清单补上，钉住触发条件的 `status == "refused"` 分支。
+    _wire(monkeypatch, decision=GateDecision(True, "below_threshold", []), built=_answer(False))
+    chat = _session_with(db_session, "常年喝牛奶 小腿肿痛")
+    llm = _NoteLlm()
+    ans = service.answer_question(db_session, "主诉补充（问诊卡）：脉=异常（脉沉）",
+                                  session_id=chat.id, llm=llm, intake=True).answer
+    assert ans.status == "refused"
+    assert ans.general_note.startswith("通用框架说明")
+    assert llm.note_calls == 1
+
+
+def test_intake_retrieval_consumes_rewritten_text(db_session, monkeypatch):
+    # 润色接线点：service 必须把 rewrite_query 的输出喂给检索，而不是原始拼接句
+    # （FakeLlm 恒等，Task 3 用例证不了这一层；这里用非恒等桩钉住调用顺序）。
+    class _RewriteLlm(FakeLlm):
+        def rewrite_query(self, text):
+            return "润色后的检索句"
+
+    captured: list[str] = []
+    _wire(monkeypatch, decision=GateDecision(False), built=_answer(True))
+    monkeypatch.setattr("app.rag.service.retriever.search",
+                        lambda _s, q, **k: captured.append(q) or SimpleNamespace(hits=[]))
+    chat = _session_with(db_session, "常年喝牛奶 小腿肿痛")
+    service.answer_question(db_session, "主诉补充（问诊卡）：大便=异常（便溏）",
+                            session_id=chat.id, llm=_RewriteLlm(), intake=True)
+    assert captured and all(q == "润色后的检索句" for q in captured)
