@@ -78,7 +78,7 @@ class OpenAiCompatibleLlm:
                          for c in answer.citations[:3]) or "（无命中）"
         try:
             out = self._complete(_NOTE_PROMPT.format(query=query[:200], hits=hits),
-                                 20.0).strip()
+                                 self.timeout).strip()
         except Exception:
             return None          # 灰框缺失不阻断回答，也不重试
         return out[:NOTE_MAX_CHARS] or None
