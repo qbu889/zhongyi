@@ -267,6 +267,48 @@ describe("ChatPanel", () => {
       .toHaveTextContent("我不舒服（已补充问诊）");
   });
 
+  // M6 评审修复轮 1（Important 1）：手动「重试」必须与自动重试同口径带上本轮的 intake 标记。
+  // 摘要轮失败后若重试不带 intake=true，服务端会把整段摘要当新主诉再追问一次——
+  // 正是 spec §5.1 引入 intake 要消灭的「二次追问」循环。
+  it("keeps intake=true when the failed summary turn is retried manually", async () => {
+    let calls = 0;
+    mockedStream.mockImplementation(async (_question, _sid, handlers: SseHandlers) => {
+      calls += 1;
+      if (calls === 1) {
+        handlers.onDone?.({
+          ...done,
+          answer: {
+            ...answer,
+            status: "needs_more_info",
+            sections: [],
+            followup: ["胃口如何？", "睡眠如何？", "大便如何？"],
+          },
+        });
+        return;
+      }
+      // 摘要轮已流出 token 后失败：不自动重发（spec §7.8），只剩手动「重试」按钮。
+      handlers.onToken?.("部分");
+      throw new Error("network");
+    });
+    render(<ChatPanel />);
+    await userEvent.type(screen.getByTestId("composer"), "我不舒服{Enter}");
+
+    const intake = await screen.findByTestId("intake-card");
+    const appetite = within(intake).getByRole("radiogroup", { name: "胃口" });
+    await userEvent.click(within(appetite).getByRole("radio", { name: "正常" }));
+    await userEvent.click(within(intake).getByRole("button", { name: "提交主诉补充" }));
+
+    await waitFor(() => expect(mockedStream).toHaveBeenCalledTimes(2));
+    expect(mockedStream.mock.calls[1]?.[4]).toBe(true);
+
+    const retry = await screen.findByRole("button", { name: "重试" });
+    await userEvent.click(retry);
+    await waitFor(() => expect(mockedStream).toHaveBeenCalledTimes(3));
+    // 重试发出的仍是摘要全文，且 intake 必须仍为 true。
+    expect(mockedStream.mock.calls[2]?.[0]).toMatch(/^主诉补充（问诊卡）：/);
+    expect(mockedStream.mock.calls[2]?.[4]).toBe(true);
+  });
+
   it("renders the retained local evidence when the intake is skipped", async () => {
     mockedStream.mockImplementation(async (_q, _sid, handlers: SseHandlers) => {
       handlers.onDone?.({
@@ -290,6 +332,32 @@ describe("ChatPanel", () => {
     expect(screen.getByTestId("answer-body"))
       .toHaveTextContent("相关条文（语义近邻，未构成辨证）");
     expect(screen.queryByTestId("intake-card")).not.toBeInTheDocument();
+  });
+
+  // M6 评审修复轮 1（Important 2，plan-mandated）：spec §4.3 的拒答卡兜底条件是
+  // 「sections 为空且 candidates 非空」；两者皆空时跳过只剩提示条，不渲染空壳拒答卡。
+  it("does not render the refusal card when a skipped intake has no candidates either", async () => {
+    mockedStream.mockImplementation(async (_q, _sid, handlers: SseHandlers) => {
+      handlers.onDone?.({
+        ...done,
+        answer: {
+          ...answer,
+          status: "needs_more_info",
+          headline: "信息还不够，先按十问补充：",
+          followup: ["部位？", "寒热汗出？", "二便？"],
+          sections: [],
+          candidates: [],
+          prose: "",
+        },
+      });
+    });
+    render(<ChatPanel />);
+    await userEvent.type(screen.getByTestId("composer"), "常年喝牛奶 小腿肿痛{Enter}");
+
+    await userEvent.click(await screen.findByRole("button", { name: "跳过，直接看回答" }));
+    expect(screen.getByTestId("intake-skip-note")).toBeInTheDocument();
+    expect(screen.queryByTestId("refusal-card")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("answer-body")).not.toBeInTheDocument();
   });
 
   it("renders a zero-hit progress line without the type breakdown", async () => {

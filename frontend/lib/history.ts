@@ -1,6 +1,10 @@
 import type { Turn } from "./chatReducer";
 import type { Answer, ChatHistoryMessage } from "./types";
 
+// 落库数据里没有 intake 标记（spec §5.1：该字段不落库），只能按 `lib/intake.ts` 的
+// formatIntakeSummary 固定前缀反推——这是既有契约，摘要轮的 question 恒以它开头。
+const INTAKE_SUMMARY_PREFIX = "主诉补充（问诊卡）：";
+
 export function historyToTurns(messages: ChatHistoryMessage[]): Turn[] {
   const turns: Turn[] = [];
   messages.forEach((message, index) => {
@@ -14,6 +18,7 @@ export function historyToTurns(messages: ChatHistoryMessage[]): Turn[] {
       id: `history-${index}`,
       question,
       displayQuestion: question,
+      intake: question.startsWith(INTAKE_SUMMARY_PREFIX),
       intakeOpen: false,
       phase: answer
         ? answer.status === "refused" ? "refused"

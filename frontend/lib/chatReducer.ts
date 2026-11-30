@@ -11,6 +11,9 @@ export interface Turn {
   question: string;
   // 上屏文本：问诊摘要轮显示被补充的原始主诉，而不是整段摘要（spec §5.1）。
   displayQuestion: string;
+  // 本轮是否为问诊摘要回填轮（spec §5.1 的 intake 契约）。手动「重试」必须带着它重发，
+  // 否则摘要轮断线后重试会退化成一轮不带标记的摘要请求，服务端按新主诉二次追问。
+  intake: boolean;
   // 拒答卡上「补充问诊再查」的展开状态；本任务只定义，接线在 Task 6。
   intakeOpen: boolean;
   phase: TurnPhase;
@@ -35,7 +38,7 @@ export interface ChatState {
 export const initialChatState: ChatState = { turns: [], sessionId: null, pending: false };
 
 export type ChatAction =
-  | { type: "send"; id: string; question: string; displayQuestion?: string }
+  | { type: "send"; id: string; question: string; displayQuestion?: string; intake?: boolean }
   | { type: "open_intake"; id: string }
   | { type: "meta"; id: string; meta: MetaEvent }
   | { type: "progress"; id: string; progress: Progress }
@@ -69,6 +72,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
           id: action.id,
           question: action.question,
           displayQuestion: action.displayQuestion ?? action.question,
+          intake: action.intake ?? false,
           intakeOpen: false,
           phase: "sending",
           sessionId: state.sessionId,

@@ -60,7 +60,11 @@ export function ChatPanel({
   ) => {
     if (state.pending) return;
     const id = `turn-${Date.now()}-${nextId.current++}`;
-    dispatch({ type: "send", id, question, displayQuestion: options?.display ?? question });
+    dispatch({
+      type: "send", id, question,
+      displayQuestion: options?.display ?? question,
+      intake: options?.intake ?? false,
+    });
     void run(id, question, state.sessionId, options?.intake ?? false);
   }, [run, state.pending, state.sessionId]);
 
@@ -149,7 +153,8 @@ export function ChatPanel({
                 {turn.intakeSkipped && turn.answer && turn.answer.sections.length > 0 && (
                   <AnswerBody answer={turn.answer} onOpenCitation={setActiveCitation} />
                 )}
-                {turn.intakeSkipped && turn.answer && turn.answer.sections.length === 0 && (
+                {turn.intakeSkipped && turn.answer && turn.answer.sections.length === 0
+                  && turn.answer.candidates.length > 0 && (
                   <RefusalCard answer={turn.answer} question={turn.displayQuestion}
                     onAsk={sendQuestion} />
                 )}
@@ -161,14 +166,16 @@ export function ChatPanel({
                     {/* §6.3：服务端 detail.message（如 index_not_ready 的「索引尚未构建…」）
                         必须跟着静态文案一起上屏，否则错误码契约在前端被丢掉。 */}
                     生成失败{turn.error ? `：${turn.error}` : ""}
-                    <button type="button" onClick={() => sendQuestion(turn.question)}
+                    {/* M6 评审修复轮 1：手动重试与 useChatTurn 的自动重试同口径带上
+                        turn.intake，摘要轮断线重发才不会被服务端当新主诉二次追问（spec §5.1）。 */}
+                    <button type="button" onClick={() => sendQuestion(turn.question, { intake: turn.intake })}
                       className="underline">重试</button>
                   </div>
                 )}
                 {turn.phase === "interrupted" && (
                   <div className="mt-2 flex items-center gap-2 text-sm text-ink/70">
                     已中断
-                    <button type="button" onClick={() => sendQuestion(turn.question)}
+                    <button type="button" onClick={() => sendQuestion(turn.question, { intake: turn.intake })}
                       className="underline">重试</button>
                   </div>
                 )}
