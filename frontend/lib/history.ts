@@ -1,9 +1,10 @@
+import { INTAKE_SUMMARY_PREFIX } from "./intake";
 import type { Turn } from "./chatReducer";
 import type { Answer, ChatHistoryMessage } from "./types";
 
-// 落库数据里没有 intake 标记（spec §5.1：该字段不落库），只能按 `lib/intake.ts` 的
-// formatIntakeSummary 固定前缀反推——这是既有契约，摘要轮的 question 恒以它开头。
-const INTAKE_SUMMARY_PREFIX = "主诉补充（问诊卡）：";
+// 落库数据里没有 intake 标记（spec §5.1：该字段不落库），只能按 formatIntakeSummary
+// 的固定前缀反推——M6 终审 Important 4：前缀不再有本文件的私有字面量，与
+// lib/intake.ts 的导出常量共用同一出处。
 
 export function historyToTurns(messages: ChatHistoryMessage[]): Turn[] {
   const turns: Turn[] = [];

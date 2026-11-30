@@ -21,6 +21,11 @@ _KINDS = {
 _ENTITY_KIND = {intent_mod.Intent.formula: "formula", intent_mod.Intent.herb: "herb"}
 
 INTAKE_HEADLINE = "信息还不够，先按十问补充："
+# M6 终审 Important 4：问诊摘要固定前缀（逐字 = spec 固定文案 `主诉补充（问诊卡）：`）
+# 的后端唯一出处。摘要由前端 lib/intake.ts 的同名导出常量生成，跨语言无法共享字面量，
+# 由 tests/db/test_chat_intake.py 与本侧筛旗逻辑共同钉住「常量 = 摘要实际开头」；
+# 前端 tests/unit/lib.test.ts 钉另一端。改前缀必须两侧同改，否则任一侧断言先红。
+INTAKE_SUMMARY_PREFIX = "主诉补充（问诊卡）："
 
 
 def _as_intake(answer: Answer, question: str) -> Answer:
@@ -104,10 +109,19 @@ def _answer_struct(session, question: str, kind: intent_mod.Intent, embedder,
 
 
 def _last_user_text(session, chat_id: int) -> str | None:
-    return session.scalar(
+    # M6 终审 Important 3（裁决 b）：断线重试轮的 prior 必须是原始主诉。首轮 intake 已把
+    # 摘要落库，若只取「最后一条 user」，重试轮会得到「摘要\n摘要」——不再二次追问但丢
+    # 了上下文，正是 spec §5.1 引入 intake 要消灭的退化。从最新往回筛，跳过以
+    # INTAKE_SUMMARY_PREFIX 开头的行并**继续往前找**；全会话找不到原始主诉才返回 None
+    # （build_retrieval_text 的 None 分支退化为摘要本身，spec §5.2）。
+    texts = session.scalars(
         select(ChatMessage.content["text"].as_string())
         .where(ChatMessage.session_id == chat_id, ChatMessage.role == "user")
-        .order_by(ChatMessage.id.desc()).limit(1))
+        .order_by(ChatMessage.id.desc()))
+    for text in texts:
+        if text is not None and not text.startswith(INTAKE_SUMMARY_PREFIX):
+            return text
+    return None
 
 
 def build_retrieval_text(prior: str | None, question: str) -> str:

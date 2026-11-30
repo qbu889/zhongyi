@@ -1,6 +1,13 @@
 export const SEVEN_BASELINES = ["额凉手足温", "胃口", "睡眠", "大便", "小便", "精神", "脉"] as const;
 export const TEN_QUESTIONS = ["寒热", "汗", "头身", "便", "饮", "胸", "冷", "别", "妇", "声"] as const;
 
+// M6 终审 Important 4：问诊摘要固定前缀的唯一前端出处（逐字 = spec 固定文案
+// `主诉补充（问诊卡）：`）。history.ts 的反推、formatIntakeSummary 的拼装、
+// chat.test 的上屏正则都必须引用它，而不是各写一份字面量；后端对应
+// app/rag/service.py::INTAKE_SUMMARY_PREFIX。改前缀而不两侧同改时，
+// tests/unit/lib.test.ts 的常量断言先红。
+export const INTAKE_SUMMARY_PREFIX = "主诉补充（问诊卡）：";
+
 export type TriState = "normal" | "abnormal" | "unknown" | "";
 export interface IntakeField {
   key: string;
@@ -69,5 +76,5 @@ function line(fieldValue: IntakeField): string | null {
 export function formatIntakeSummary(draft: IntakeDraft): string {
   const collect = (fields: IntakeField[]) =>
     fields.map(line).filter((item): item is string => Boolean(item)).join("；");
-  return `主诉补充（问诊卡）：\n基准：${collect(draft.baselines)}\n十问：${collect(draft.questions)}`;
+  return `${INTAKE_SUMMARY_PREFIX}\n基准：${collect(draft.baselines)}\n十问：${collect(draft.questions)}`;
 }

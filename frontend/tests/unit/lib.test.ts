@@ -5,7 +5,8 @@ import { citationKey, numberCitations, numbersForLine, unmatchedCitations } from
 import { doseCell } from "@/lib/dose";
 import { answerToMarkdown } from "@/lib/export";
 import { buildQuery, pageFrom, pageHref } from "@/lib/filters";
-import { formatIntakeSummary, prefillIntake } from "@/lib/intake";
+import { historyToTurns } from "@/lib/history";
+import { formatIntakeSummary, INTAKE_SUMMARY_PREFIX, prefillIntake } from "@/lib/intake";
 import { parseSseFrame, streamChat } from "@/lib/sse";
 import type { Citation, MetaEvent, Section } from "@/lib/types";
 
@@ -72,6 +73,33 @@ describe("intake", () => {
     const summary = formatIntakeSummary(draft);
     expect(summary).toContain("饮=正常");
     expect(summary).not.toContain("饮=异常");
+  });
+
+  // M6 终审 Important 4：前缀常量必须有单一出处并被测试钉住——改了常量而不动
+  // history 反推/后端 service.INTAKE_SUMMARY_PREFIX/e2e 正则时，这里先红。
+  it("exports the shared summary prefix and every generated summary starts with it", () => {
+    expect(INTAKE_SUMMARY_PREFIX).toBe("主诉补充（问诊卡）：");
+    expect(formatIntakeSummary(prefillIntake("大便溏")).startsWith(INTAKE_SUMMARY_PREFIX))
+      .toBe(true);
+    // 空草稿也不例外：前缀与正文之间只有换行，没有第二个字面量。
+    expect(formatIntakeSummary({ baselines: [], questions: [] }))
+      .toBe(`${INTAKE_SUMMARY_PREFIX}\n基准：\n十问：`);
+  });
+
+  it("history derives the intake flag from the same shared prefix constant", () => {
+    const summary = formatIntakeSummary(prefillIntake("大便溏"));
+    const turns = historyToTurns([
+      { role: "user", content: { text: summary }, created_at: "2026-11-10T00:00:00" },
+      { role: "assistant",
+        content: { status: "answered" } as unknown as Record<string, unknown>,
+        created_at: "2026-11-10T00:00:01" },
+    ]);
+    expect(turns).toHaveLength(1);
+    expect(turns[0].intake).toBe(true);
+    // 对照：普通主诉轮不得被误判为摘要轮。
+    expect(historyToTurns([
+      { role: "user", content: { text: "常年喝牛奶 小腿肿痛" }, created_at: "2026-11-10T00:00:00" },
+    ])[0].intake).toBe(false);
   });
 });
 
