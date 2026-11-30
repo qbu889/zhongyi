@@ -1,7 +1,7 @@
 # 无定方引导问诊与灰框兜底 — 设计说明
 
 - 日期：2026-11-10
-- 状态：待评审
+- 状态：已实施（M6）
 - 上游：`docs/需求文档-RAG系统.md` FR-3 / FR-5 / D1 / NFR-3、§6.2.4、§6.3；`CLAUDE.md`「诊断必须严格本地」；`PIPELINE.md` §6
 - 关联问题：`/chat/30`（「常年喝牛奶 小腿肿痛」）返回 `answered` 但「定方」为空，且把三条无关条文当作「辨证」展示
 
@@ -253,13 +253,13 @@ class LlmClient(Protocol):
 
 ## 11. 验收标准
 
-- [ ] A/F「门禁通过但无定方」不再返回 `answered`，也不展示未标注的「辨证」；
-- [ ] 问诊提交使用原始主诉 + 摘要重查，且该轮不二次追问；
-- [ ] 冷拒答行为与 FR-3 完全不变；
-- [ ] 模型只出现在检索句润色与 `general_note`，不进入 `sections/citations/定方`；
-- [ ] 无 key 时零网络请求、零灰框，链路可解释；
-- [ ] 默认 hashing 测试套件全绿；未删除或放宽任何既有断言；
-- [ ] `/chat/30` 场景按 §10 验收通过，并留下截图或日志。
+- [x] A/F「门禁通过但无定方」不再返回 `answered`，也不展示未标注的「辨证」；（M6 无 key 真机 curl：`常年喝牛奶 小腿肿痛` → `needs_more_info` + `formula_resolved=false` + 保留 sections 标题为「相关条文（语义近邻，未构成辨证）」；前端不展示未标注辨证由 `tests/unit/no-formula.test.tsx` 覆盖。详见 §14）
+- [x] 问诊提交使用原始主诉 + 摘要重查，且该轮不二次追问；（M6 无 key 真机 curl：intake 轮 `headline=常年喝牛奶 小腿肿痛`、`followup=0`、`status=answered`；历史落库为摘要原文，拼接检索句不落库。详见 §14）
+- [x] 冷拒答行为与 FR-3 完全不变；（M6 无 key 真机 curl：`乳腺癌靶向药有哪些` → `refused` + `sections=[]` + 候选 3 + `general_note=null`；`test_chat_api.py` 该用例未放宽。详见 §14）
+- [x] 模型只出现在检索句润色与 `general_note`，不进入 `sections/citations/定方`；（无 key 轮已证 `sections/citations/定方` 全为本地库内容、`general_note=null`；模型出现在这两处的正向接线由 Task 4 单测覆盖，有 key 真机轮未执行）
+- [x] 无 key 时零网络请求、零灰框，链路可解释；（当前环境无 `LLM_API_KEY`，两轮 `general_note` 均为 `None`，未触发任何 LLM 网络调用）
+- [x] 默认 hashing 测试套件全绿；未删除或放宽任何既有断言；（`pytest -q` → 416 passed / 1 deselected / 1 xfailed；本轮仅改文档，未动任何测试断言）
+- [ ] `/chat/30` 场景按 §10 验收通过，并留下截图或日志。（**未通过 · 环境阻塞**：浏览器 UI 无法执行——运行中的 Next dev 前端把 `/api/*` 代理到默认 `http://localhost:8000`（无监听），导致 `/api/chat`、`/api/chat/sessions` 全部 500，`/formulas` SSR 显示「列表加载失败」。后端等价场景（session 34）已用 curl 全绿留痕，缺的是 `localhost:3000` 上的问诊卡→提交→横幅截图；按约束未重启/改配置该进程。详见 §14）
 
 ## 12. 文档回写（实现完成后）
 
@@ -276,3 +276,66 @@ class LlmClient(Protocol):
 - **F 类丢弃辨证定方**：见 §5.4，本轮不修，单独登记。
 - **历史会话**：旧 `needs_more_info` 消息刷新后仍会重新展示问诊卡（既有行为），本轮不引入持久化的「已提交」标记。
 - **字面通道被饿死**：`merge_hits` 的既有缺陷不在本次范围。
+
+## 14. 实测记录（M6 · Task 7）
+
+环境：后端 `http://localhost:8001`（M6 代码 + `EMBED_BACKEND=bge-m3` + `DATABASE_URL=…/zhongyi_e2e`，`/healthz` 返回 `{"ok":true}`）；**当前无 `LLM_API_KEY`**，故只跑无 key 轮。所有 curl 直连 8001，不经前端。
+
+### 14.1 全量回归
+
+- 后端 `pytest -q`：**416 passed, 1 deselected, 1 xfailed**（355.62s）——与既有口径一致，未删除/放宽任何断言。
+- 前端 `npx vitest run`：**155 passed / 14 files**；`npx tsc --noEmit`：**EXIT=0**。
+
+### 14.2 无 key 真机 curl
+
+**轮 1 · 泛泛主诉 → 自动问诊**（`POST /api/chat {"question":"常年喝牛奶 小腿肿痛"}`，`session_id=34`）：
+```
+status=needs_more_info  intent=A  formula_resolved=false  prose=""  general_note=null
+headline=信息还不够，先按十问补充：
+followup=3  sections=2（标题：['相关条文（语义近邻，未构成辨证）', '定方']）  candidates=0  top_score=0.5855
+```
+符合预期 `needs_more_info False 3 None`。
+
+**轮 2 · 摘要重查（`intake=true`，同 session 34）**（`{"question":"主诉补充（问诊卡）：\n基准：大便=异常（便溏）\n十问：冷=异常（手足冷）","session_id":34,"intake":true}`）：
+```
+status=answered  intent=A  formula_resolved=false  general_note=null  followup=0  top_score=0.6322
+headline=常年喝牛奶 小腿肿痛      ← 上屏回到原始主诉（§5.1/§5.2）
+sections[0].title=相关条文（语义近邻，未构成辨证）
+sections[1] 定方 → lines=['本地库未定出对应经方']
+```
+符合预期 `answered False None` 且 `sections[0].title` 正确。历史 `GET /api/chat/34` 复核：落库的用户消息为**摘要原文**，服务端拼接的检索句（原始主诉\n摘要）未落库；assistant 载荷 `headline` 为原始主诉。
+
+**冷拒答（FR-3 不变 + D1 无灰框）**（`{"question":"乳腺癌靶向药有哪些"}`）：
+```
+status=refused  intent=A  formula_resolved=null  general_note=null  prose=""  sections=[]  candidates=3  followup=3
+```
+`sections=[]`、候选 ≤3、无灰框——FR-3 语义完全不变；`followup` 仅为拒答卡「补充问诊再查」显式入口填充，不自动展开（§4.2）。
+
+### 14.3 e2e 与浏览器 UI（未通过 · 环境阻塞，非 M6 缺陷）
+
+- `PW_BROWSER_CHANNEL=chrome npx playwright test e2e/chat.spec.ts`：首条用例 `状态机、进度、角标与抽屉`（chat.spec.ts:15）失败——`ask("咳嗽气喘痰白不能平躺")` 后 `getByTestId("intent-badge")` 15s 内未出现；serial 模式其后 7 条未运行。
+- 根因（只读定位，未改断言、未动进程）：运行中的 Next dev 前端把 `/api/*` 代理到默认 `http://localhost:8000`（`next.config.ts` / `.env.example` 的 `BACKEND_ORIGIN` 兜底值；`lsof` 显示 8000 无监听）。证据：同一问句 **直连 8001 返回 `answered`（session 32）**，而 **经前端代理的 `POST /api/chat`、`POST /api/chat/stream`、`GET /api/chat/sessions` 全部 500**，SSR `/formulas` 显示「列表加载失败」（后端实有 423 条）。即前端未以 `BACKEND_ORIGIN=http://127.0.0.1:8001` 启动，与 M6 代码无关。
+- UI 截图：因上述代理阻塞，`localhost:3000/chat` 的问诊卡→提交→横幅流程无法执行，**未产出** `/tmp/zhongyi-m6-intake.png`。已另存一张记录阻塞现状的截图 `/tmp/zhongyi-m6-intake-BLOCKED.png`（侧栏「会话加载失败」、提交后无回答），仅作环境证据，不代表验收通过。
+- 复现/修复（需运维操作，本任务按约束未执行）：以前端正确代理目标重启 dev（例如 `cd frontend && BACKEND_ORIGIN=http://127.0.0.1:8001 npm run dev`），再重跑 Step 2 的 `chat.spec.ts` 与 UI 流程即可；后端 8001 与 8000 均不受影响。
+
+### 14.4 有 key 轮（未执行）
+
+**未执行 · 需要 `LLM_API_KEY`**。Task 4 的单测已覆盖 `rewrite_query` / `general_note` 的接线与失败回退（`general_note` 超时 30s、截断 200 字、空即 None、Fake 恒 None），但真机「注入 key → 灰框出现且标注非本库内容」未在本环境跑过，§11 相应项按此口径标注。注入后需执行的确切命令（另起 8001，先停旧 8001 进程，**绝不碰 8000**）：
+```
+cd backend
+export DATABASE_URL='postgresql+psycopg://linziwang@localhost:5432/zhongyi_e2e'
+export EMBED_BACKEND=bge-m3 ZY_ALLOW_INTEGRATION=1 HF_ENDPOINT=https://hf-mirror.com
+export LLM_API_KEY=… LLM_BASE_URL=… LLM_MODEL=…
+.venv/bin/uvicorn --factory app.main:create_app --host 127.0.0.1 --port 8001
+# 然后重复 §14.2 的轮 1 / 轮 2 两条 curl，断言轮 2 的 general_note 非空、
+# 以通用框架说明为主、不含方/药/穴名与克数；把结论逐字记回本节。
+```
+
+### 14.5 遗留（保持原样，不借本次改动放宽）
+
+- 断线后手动重试的摘要轮，后端 `_last_user_text` 读到上一条摘要本身，检索句退化为「摘要\n摘要」——不再二次追问，但丢失原始主诉（账本 Task 5 minor，已单列工单）。
+- skip/提交后拒答卡上的「补充问诊再查」按钮仍可点但无可见效果（账本 Task 6 minor）。
+- F 类组合问句 `build_composite` 丢弃辨证链定出的方（§5.4）。
+- `merge_hits` 通道优先级截断导致字面命中被饿死。
+- 语义验收 `test_semantic_acceptance_with_bge_m3` 的 `杏核仁`（第 15）、`麻黄`（第 19）两条期望仍红；短症状 `眩晕` top1 0.526 仍低于 0.55 被拒。
+- `general_note` 的反幻觉只有 prompt 约束，无机制性校验（§6.3 残余风险）。

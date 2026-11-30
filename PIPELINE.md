@@ -159,6 +159,29 @@
   [24.1] 风池：头痛·项强·感冒解表 ｜ [14.7] 后溪：项强 ｜ [14.5] 天柱：项强
 ```
 
+**③ 无定方呈现（M6 引导问诊，`常年喝牛奶 小腿肿痛`）**：门禁放行、检索到语义近邻条文但没有落到结构化经方，`formula_resolved=false` → 自动展开问诊卡，提交摘要后重查仍无定方时如实呈现，绝不把噪声当辨证结论。
+
+第一轮（`POST /api/chat {"question":"常年喝牛奶 小腿肿痛"}`）：
+```
+status=needs_more_info  intent=A  formula_resolved=false  prose=""  general_note=null
+headline=信息还不够，先按十问补充：
+followup=3 条（部位 / 寒热汗出二便 / 睡眠胃口精神）
+sections 保留 2 段（供「跳过问诊」如实展示，前端默认隐藏）：
+  [0] 相关条文（语义近邻，未构成辨证）
+  [1] 定方
+```
+
+摘要轮（`{"question":"主诉补充（问诊卡）：\n基准：大便=异常（便溏）\n十问：冷=异常（手足冷）","session_id":<id>,"intake":true}`）：
+```
+status=answered  intent=A  formula_resolved=false  general_note=null（无 key）
+headline=常年喝牛奶 小腿肿痛   ← 上屏回到原始主诉，拼接检索句不落库
+followup=0                      ← intake 轮不再二次追问
+sections：
+  [0] 相关条文（语义近邻，未构成辨证）   ← Top-3 条目标题，保留真实 citation
+  [1] 定方 → 「本地库未定出对应经方」    ← 不点名任何方
+```
+（注入 `LLM_API_KEY` 时，此轮 `general_note` 给出「通用框架说明（非本库内容）：」灰框，仍不进正文、不挂角标；冷拒答不生成灰框。）
+
 ---
 
 ## 7. 质量门禁（每次回答前过一遍）
