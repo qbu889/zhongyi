@@ -1275,17 +1275,22 @@ export function RefusalCard({
                       onOpenIntake={turn.answer.followup.length > 0
                         ? () => dispatch({ type: "open_intake", id: turn.id })
                         : undefined} />
-                    {turn.intakeOpen && (
+                    {turn.intakeOpen && !turn.intakeSkipped && !turn.intakeSubmitted && (
                       <IntakeCard followup={turn.answer.followup}
                         initialText={turn.displayQuestion}
-                        onSubmit={(summary) => sendQuestion(summary, {
-                          intake: true, display: `${turn.displayQuestion}（已补充问诊）`,
-                        })}
+                        onSubmit={(summary) => {
+                          dispatch({ type: "submit_intake", id: turn.id });
+                          sendQuestion(summary, {
+                            intake: true, display: `${turn.displayQuestion}（已补充问诊）`,
+                          });
+                        }}
                         onSkip={() => dispatch({ type: "skip_intake", id: turn.id })} />
                     )}
                   </>
                 )}
 ```
+
+**拒答轮的状态收口（评审裁决，必须照做）**：refused 轮的 `IntakeCard` 必须带 `!turn.intakeSkipped && !turn.intakeSubmitted` 守卫，`onSubmit` 必须 `dispatch submit_intake`——否则表单常开。skip 兜底的那张 `RefusalCard` 与「基于不完整信息」提示条都必须再加一道 `turn.answer.status === "needs_more_info"` 门：拒答轮本来就已经渲染了拒答卡，兜底分支若不因 status 收起，就会出现「两张拒答卡 + 一条对不存在辨证的提示」。`initialText` 两处统一用 `turn.displayQuestion`。
 
 `frontend/tests/unit/chat.test.tsx` 补一条：
 
