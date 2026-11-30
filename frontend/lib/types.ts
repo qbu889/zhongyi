@@ -21,6 +21,7 @@ export interface Answer {
   sections: Section[];
   citations: Citation[];
   dose_complete: boolean | null;
+  formula_resolved?: boolean | null;
   candidates: Citation[];
   followup: string[];
   general_note: string | null;

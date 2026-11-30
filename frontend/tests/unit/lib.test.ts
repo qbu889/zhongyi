@@ -120,6 +120,23 @@ describe("sse", () => {
     expect(done).toEqual({ session_id: 7, message_id: 1, answer: {} });
   });
 
+  it("sends the intake flag only when asked", async () => {
+    // 每次调用都要新建 Response：同一个 Response 的 body 流只能读一次，
+    // mockResolvedValue 复用实例会让第二次 streamChat 直接抛错。
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(
+      new Response("event: done\ndata: {\"session_id\":1,\"message_id\":1,\"answer\":{}}\n\n",
+                   { status: 200, headers: { "Content-Type": "text/event-stream" } })));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await streamChat("主诉补充（问诊卡）：脉=异常", 3, {}, undefined, true);
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+    expect(body).toEqual({ question: "主诉补充（问诊卡）：脉=异常", session_id: 3, intake: true });
+
+    await streamChat("桂枝汤", null, {});
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)).intake).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
   it("rejects a stream that ends without a terminal frame", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([
       'event: meta\ndata: {"session_id":7,"intent":"B","status":"answered"}\n\n',

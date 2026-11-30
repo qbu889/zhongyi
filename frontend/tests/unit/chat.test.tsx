@@ -258,6 +258,38 @@ describe("ChatPanel", () => {
     expect(screen.queryByTestId("intake-card")).not.toBeInTheDocument();
     expect(screen.queryByTestId("intake-skip-note")).not.toBeInTheDocument();
     expect(mockedStream.mock.calls[1]?.[0]).toMatch(/^主诉补充（问诊卡）：/);
+    // M6：摘要轮的第五个参数必须是 intake=true，服务端才带原始主诉重查且不二次追问。
+    expect(mockedStream.mock.calls[1]?.[4]).toBe(true);
+    // 上屏展示的是被补充的原始主诉（带「已补充问诊」标记），不是整段摘要。
+    // 两轮用户消息并存：getByTestId 会因「Found multiple elements」抛错，取末条用
+    // getAllByTestId().at(-1)（等价于 brief 示意里的 .last()，断言强度不变）。
+    expect(screen.getAllByTestId("message-user").at(-1))
+      .toHaveTextContent("我不舒服（已补充问诊）");
+  });
+
+  it("renders the retained local evidence when the intake is skipped", async () => {
+    mockedStream.mockImplementation(async (_q, _sid, handlers: SseHandlers) => {
+      handlers.onDone?.({
+        ...done,
+        answer: {
+          ...answer,
+          status: "needs_more_info",
+          headline: "信息还不够，先按十问补充：",
+          followup: ["部位？", "寒热汗出？", "二便？"],
+          formula_resolved: false,
+          sections: [{ title: "相关条文（语义近邻，未构成辨证）", lines: ["问99：小腿肿痛"] }],
+          prose: "",
+        },
+      });
+    });
+    render(<ChatPanel />);
+    await userEvent.type(screen.getByTestId("composer"), "常年喝牛奶 小腿肿痛{Enter}");
+
+    await userEvent.click(await screen.findByRole("button", { name: "跳过，直接看回答" }));
+    expect(screen.getByTestId("intake-skip-note")).toBeInTheDocument();
+    expect(screen.getByTestId("answer-body"))
+      .toHaveTextContent("相关条文（语义近邻，未构成辨证）");
+    expect(screen.queryByTestId("intake-card")).not.toBeInTheDocument();
   });
 
   it("renders a zero-hit progress line without the type breakdown", async () => {

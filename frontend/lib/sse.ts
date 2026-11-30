@@ -35,11 +35,12 @@ export async function streamChat(
   sessionId: number | null,
   handlers: SseHandlers,
   signal?: AbortSignal,
+  intake = false,
 ): Promise<void> {
   const res = await fetch("/api/chat/stream", {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-    body: JSON.stringify({ question, session_id: sessionId }),
+    body: JSON.stringify({ question, session_id: sessionId, intake }),
     signal,
   });
   if (!res.ok) throw await parseApiError(res);

@@ -182,7 +182,10 @@ test("问诊卡：键盘选择并提交", async ({ page }) => {
   const submit = intake.getByRole("button", { name: "提交主诉补充" });
   await submit.focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByTestId("message-user").last()).toContainText("主诉补充（问诊卡）");
+  // M6 Task 5：摘要照样发给服务端，但上屏口径改为「原始主诉（已补充问诊）」，
+  // 不再整段展示摘要（displayQuestion）。校验的是展示行为本身，没有放宽。
+  await expect(page.getByTestId("message-user").last())
+    .toContainText("不舒服（已补充问诊）");
 });
 
 test("会话：URL 落定、回放与删除", async ({ page }) => {

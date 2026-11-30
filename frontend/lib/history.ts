@@ -13,6 +13,8 @@ export function historyToTurns(messages: ChatHistoryMessage[]): Turn[] {
     turns.push({
       id: `history-${index}`,
       question,
+      displayQuestion: question,
+      intakeOpen: false,
       phase: answer
         ? answer.status === "refused" ? "refused"
           : answer.status === "needs_more_info" ? "needs_more_info" : "done"

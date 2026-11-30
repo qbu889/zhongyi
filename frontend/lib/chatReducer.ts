@@ -9,6 +9,10 @@ export type TurnPhase =
 export interface Turn {
   id: string;
   question: string;
+  // 上屏文本：问诊摘要轮显示被补充的原始主诉，而不是整段摘要（spec §5.1）。
+  displayQuestion: string;
+  // 拒答卡上「补充问诊再查」的展开状态；本任务只定义，接线在 Task 6。
+  intakeOpen: boolean;
   phase: TurnPhase;
   sessionId: number | null;
   messageId: number | null;
@@ -31,7 +35,8 @@ export interface ChatState {
 export const initialChatState: ChatState = { turns: [], sessionId: null, pending: false };
 
 export type ChatAction =
-  | { type: "send"; id: string; question: string }
+  | { type: "send"; id: string; question: string; displayQuestion?: string }
+  | { type: "open_intake"; id: string }
   | { type: "meta"; id: string; meta: MetaEvent }
   | { type: "progress"; id: string; progress: Progress }
   | { type: "citation"; id: string; citation: Citation }
@@ -63,6 +68,8 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         turns: [...state.turns, {
           id: action.id,
           question: action.question,
+          displayQuestion: action.displayQuestion ?? action.question,
+          intakeOpen: false,
           phase: "sending",
           sessionId: state.sessionId,
           messageId: null,
@@ -76,6 +83,8 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
           intakeSubmitted: false,
         }],
       };
+    case "open_intake":
+      return patchTurn(state, action.id, (turn) => ({ ...turn, intakeOpen: true }));
     case "meta":
       return {
         ...patchTurn(state, action.id, (turn) => ({

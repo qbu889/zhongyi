@@ -54,11 +54,14 @@ export function ChatPanel({
   const refreshSessions = useCallback(() => setSidebarKey((key) => key + 1), []);
   const { run, stop } = useChatTurn(dispatch, refreshSessions);
 
-  const sendQuestion = useCallback((question: string) => {
+  const sendQuestion = useCallback((
+    question: string,
+    options?: { intake?: boolean; display?: string },
+  ) => {
     if (state.pending) return;
     const id = `turn-${Date.now()}-${nextId.current++}`;
-    dispatch({ type: "send", id, question });
-    void run(id, question, state.sessionId);
+    dispatch({ type: "send", id, question, displayQuestion: options?.display ?? question });
+    void run(id, question, state.sessionId, options?.intake ?? false);
   }, [run, state.pending, state.sessionId]);
 
   useEffect(() => {
@@ -101,7 +104,7 @@ export function ChatPanel({
         <div data-testid="chat-transcript">
           {state.turns.map((turn) => (
             <div key={turn.id}>
-              <MessageBubble role="user">{turn.question}</MessageBubble>
+              <MessageBubble role="user">{turn.displayQuestion}</MessageBubble>
               <MessageBubble role="assistant">
                 <div className="flex flex-wrap items-center gap-2">
                   <IntentBadge intent={turn.intent} />
@@ -127,7 +130,11 @@ export function ChatPanel({
                     onSubmit={(summary) => {
                       // 提交后清空卡片，摘要作为新的用户消息重新进入辨证链（spec §8.4）。
                       dispatch({ type: "submit_intake", id: turn.id });
-                      sendQuestion(summary);
+                      // 摘要进服务端，原始主诉留在屏幕上（spec §5.1）；intake=true 让
+                      // 服务端带原始主诉重查且不再二次追问。
+                      sendQuestion(summary, {
+                        intake: true, display: `${turn.question}（已补充问诊）`,
+                      });
                     }}
                     onSkip={() => dispatch({ type: "skip_intake", id: turn.id })} />
                 )}
@@ -136,6 +143,15 @@ export function ChatPanel({
                     className="mt-2 rounded border border-dashed border-line bg-ink/5 p-2 text-xs text-ink/70">
                     基于不完整信息，以下辨证仅供参考
                   </p>
+                )}
+                {/* 跳过问诊时如实渲染后端保留的本地结果（门禁未过但载荷带 sections），
+                    而不是一片空白；sections 为空才退回拒答卡。 */}
+                {turn.intakeSkipped && turn.answer && turn.answer.sections.length > 0 && (
+                  <AnswerBody answer={turn.answer} onOpenCitation={setActiveCitation} />
+                )}
+                {turn.intakeSkipped && turn.answer && turn.answer.sections.length === 0 && (
+                  <RefusalCard answer={turn.answer} question={turn.displayQuestion}
+                    onAsk={sendQuestion} />
                 )}
                 {turn.answer && turn.answer.status === "answered" && (
                   <AnswerBody answer={turn.answer} onOpenCitation={setActiveCitation} />

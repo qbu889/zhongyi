@@ -12,7 +12,10 @@ export function useChatTurn(
 ) {
   const controllerRef = useRef<AbortController | null>(null);
 
-  const run = useCallback(async (id: string, question: string, sessionId: number | null) => {
+  // intake 追加在参数表末尾且默认 false：既有调用（含 tests/unit/lib.test.ts）不受影响。
+  const run = useCallback(async (
+    id: string, question: string, sessionId: number | null, intake = false,
+  ) => {
     let sawToken = false;
     let activeSession = sessionId;
     // 每一轮 run 只允许一个终态（spec §7.8）：done/error/interrupt 一旦派发即视为已结算。
@@ -41,7 +44,7 @@ export function useChatTurn(
           settled = true;
           dispatch({ type: "error", id, message: error.message });
         },
-      }, controllerRef.current.signal);
+      }, controllerRef.current.signal, intake);
     };
 
     try {
