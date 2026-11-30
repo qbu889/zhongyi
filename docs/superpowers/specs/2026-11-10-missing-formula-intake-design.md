@@ -258,7 +258,7 @@ class LlmClient(Protocol):
 - [x] 冷拒答行为与 FR-3 完全不变；（M6 无 key 真机 curl：`乳腺癌靶向药有哪些` → `refused` + `sections=[]` + 候选 3 + `general_note=null`；`test_chat_api.py` 该用例未放宽。详见 §14）
 - [x] 模型只出现在检索句润色与 `general_note`，不进入 `sections/citations/定方`；（无 key 轮已证 `sections/citations/定方` 全为本地库内容、`general_note=null`；模型出现在这两处的正向接线由 Task 4 单测覆盖，有 key 真机轮未执行）
 - [x] 无 key 时零网络请求、零灰框，链路可解释；（当前环境无 `LLM_API_KEY`，两轮 `general_note` 均为 `None`，未触发任何 LLM 网络调用）
-- [x] 默认 hashing 测试套件全绿；未删除或放宽任何既有断言；（`pytest -q` → 416 passed / 1 deselected / 1 xfailed；本轮仅改文档，未动任何测试断言）
+- [x] 默认 hashing 测试套件全绿；未删除或放宽任何既有断言；（`pytest -q` → 416 passed / 1 deselected / 1 xfailed；后端 pytest 断言一字未动；e2e 有一处既有断言（`chat.spec.ts` 拒答卡用例尾部）按 §4.1 规格变更被替换，替换为净增强——保留原两条，新增 `intake-card` 可见、`answer-body` 计数 0、回读 `/api/chat/{id}` 断言 `status/followup.length/formula_resolved`，理由见 §14.3）
 - [x] `/chat/30` 场景按 §10 验收通过，并留下截图或日志。（Round 2 真跑（2026-11-30）：`http://localhost:3000/chat` 输入「常年喝牛奶 小腿肿痛」→ 问诊卡（`intake-card`）→ 选「大便=异常」填「便溏」+「冷=异常」→ 点「提交主诉补充」→ 最终轮上屏横幅逐字 `本地库未定出对应经方`（`no-formula-note`）与段标题 `相关条文（语义近邻，未构成辨证）`，提交后问诊卡收起、无 key 无灰框；截图 `/tmp/zhongyi-m6-intake.png`，会话 50。§10 第 4 步「注入 key 灰框出现」仍未执行，见 §14.4。过程与逐条观察见 §14.3）
 
 ## 12. 文档回写（实现完成后）
