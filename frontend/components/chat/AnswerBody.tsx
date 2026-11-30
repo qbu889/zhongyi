@@ -29,6 +29,14 @@ export function AnswerBody({
   return (
     <div data-testid="answer-body">
       <h3 className="font-serif text-lg font-semibold">{answer.headline}</h3>
+      {/* 固定文案（spec §7）：只在后端显式下发 formula_resolved=false 时出现；
+          旧数据 null/undefined 绝不挂横幅（严格 === false 判定）。 */}
+      {answer.formula_resolved === false && (
+        <p data-testid="no-formula-note"
+          className="mt-2 rounded border border-cinnabar/40 bg-cinnabar/5 p-2 text-sm text-cinnabar">
+          本地库未定出对应经方
+        </p>
+      )}
       {answer.sections.map((section) => (
         <section key={section.title} className="mt-3">
           <h4 className="text-sm font-semibold text-cinnabar">{section.title}</h4>

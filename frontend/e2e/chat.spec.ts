@@ -149,8 +149,10 @@ test("拒答卡：无自由发挥、兜底按钮置灰、候选 chips 对齐后�
   const candidates = assistant?.content?.candidates ?? [];
   expect(candidates.length, "e2e 库这一轮应有候选命中").toBeGreaterThan(0);
 
-  // 「在原文 text/ 搜一下」带 disabled 属性，因此启用状态的按钮就是候选 chips。
-  const chips = refusal.locator("button:not([disabled])");
+  // M6 Task 6：候选 chips 改挂显式 data-testid。旧的「启用状态按钮 = 候选 chips」赌注在
+  // 拒答卡新增「补充问诊再查」入口（同样是启用态按钮）后会破；testid 选择器下数量与
+  // 标题仍逐项等于后端下发的 answer.candidates，断言强度不降。
+  const chips = refusal.getByTestId("candidate-chip");
   await expect(chips).toHaveCount(candidates.length);
   const chipTitles = (await chips.allInnerTexts()).map((title) => title.trim());
   expect(chipTitles).toEqual(candidates.map((item: { title: string }) => item.title));

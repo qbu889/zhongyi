@@ -125,8 +125,24 @@ export function ChatPanel({
                   <p data-testid="stream-text" className="mt-2 whitespace-pre-wrap text-sm">{turn.streamText}</p>
                 )}
                 {turn.answer?.status === "refused" && (
-                  <RefusalCard answer={turn.answer} question={turn.question}
-                    onAsk={sendQuestion} />
+                  <>
+                    {/* M6 Task 6：拒答卡标题用 displayQuestion（摘要轮显示原始主诉，
+                        spec §5.1）；A/F 冷拒答 followup 非空时挂显式问诊入口，
+                        不点击不产生任何额外请求（spec §4.2）。 */}
+                    <RefusalCard answer={turn.answer} question={turn.displayQuestion}
+                      onAsk={sendQuestion}
+                      onOpenIntake={turn.answer.followup.length > 0
+                        ? () => dispatch({ type: "open_intake", id: turn.id })
+                        : undefined} />
+                    {turn.intakeOpen && (
+                      <IntakeCard followup={turn.answer.followup}
+                        initialText={turn.displayQuestion}
+                        onSubmit={(summary) => sendQuestion(summary, {
+                          intake: true, display: `${turn.displayQuestion}（已补充问诊）`,
+                        })}
+                        onSkip={() => dispatch({ type: "skip_intake", id: turn.id })} />
+                    )}
+                  </>
                 )}
                 {turn.answer?.status === "needs_more_info"
                   && !turn.intakeSkipped && !turn.intakeSubmitted && (
@@ -148,17 +164,16 @@ export function ChatPanel({
                     基于不完整信息，以下辨证仅供参考
                   </p>
                 )}
-                {/* 跳过问诊时如实渲染后端保留的本地结果（门禁未过但载荷带 sections），
-                    而不是一片空白；sections 为空才退回拒答卡。 */}
-                {turn.intakeSkipped && turn.answer && turn.answer.sections.length > 0 && (
-                  <AnswerBody answer={turn.answer} onOpenCitation={setActiveCitation} />
-                )}
+                {/* 跳过问诊且 sections 为空才退回拒答卡（spec §4.3 兜底条件）。 */}
                 {turn.intakeSkipped && turn.answer && turn.answer.sections.length === 0
                   && turn.answer.candidates.length > 0 && (
                   <RefusalCard answer={turn.answer} question={turn.displayQuestion}
                     onAsk={sendQuestion} />
                 )}
-                {turn.answer && turn.answer.status === "answered" && (
+                {/* 单一正文块（Task 5 deferred minor 合并）：正常 answered 轮，以及跳过问诊时
+                    如实渲染后端保留的本地结果（门禁未过但载荷带 sections），而不是一片空白。 */}
+                {turn.answer && (turn.answer.status === "answered"
+                  || (turn.intakeSkipped && turn.answer.sections.length > 0)) && (
                   <AnswerBody answer={turn.answer} onOpenCitation={setActiveCitation} />
                 )}
                 {turn.phase === "error" && (

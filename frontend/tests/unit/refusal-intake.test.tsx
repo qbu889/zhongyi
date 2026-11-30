@@ -34,6 +34,8 @@ describe("RefusalCard", () => {
     const originals = screen.getByRole("button", { name: "在原文 text/ 搜一下" });
     expect(originals).toBeDisabled();
     expect(originals).toHaveAttribute("title", "原文检索 FR-14 将在 M5 开放");
+    // M6 Task 6：该轮 followup 为空（实体类拒答），补充问诊入口不出现。
+    expect(screen.queryByTestId("intake-entry")).not.toBeInTheDocument();
   });
 
   it("sends the candidate title when a chip is clicked", async () => {

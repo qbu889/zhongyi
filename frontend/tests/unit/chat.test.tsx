@@ -267,6 +267,36 @@ describe("ChatPanel", () => {
       .toHaveTextContent("我不舒服（已补充问诊）");
   });
 
+  // M6 Task 6：拒答卡上的「补充问诊再查」入口 → 展开 IntakeCard → 提交走 intake 契约，
+  // 上屏口径与 needs_more_info 路径一致（原始主诉 +「（已补充问诊）」）。
+  it("opens the intake card from the refusal card and submits it as an intake turn", async () => {
+    mockedStream.mockImplementation(async (_q, _sid, handlers: SseHandlers) => {
+      handlers.onDone?.({
+        ...done,
+        answer: { ...answer, intent: "A", status: "refused", sections: [], prose: "",
+                  followup: ["部位？", "寒热汗出？", "二便？"] },
+      });
+    });
+    render(<ChatPanel />);
+    await userEvent.type(screen.getByTestId("composer"), "常年喝牛奶 小腿肿痛{Enter}");
+
+    await userEvent.click(await screen.findByTestId("intake-entry"));
+    const intake = await screen.findByTestId("intake-card");
+    // 主诉「常年喝牛奶 小腿肿痛」命不中 prefillIntake 的任何关键词，IntakeCard 的提交按钮
+    // 是 disabled={!hasAny}——必须先点一个三态项让表单可提交（与上面「clears the intake
+    // card」用例同一接法）。brief 原文直接点提交在该状态下永远不会发出请求。
+    const appetite = within(intake).getByRole("radiogroup", { name: "胃口" });
+    await userEvent.click(within(appetite).getByRole("radio", { name: "正常" }));
+    await userEvent.click(within(intake).getByRole("button", { name: "提交主诉补充" }));
+
+    await waitFor(() => expect(mockedStream).toHaveBeenCalledTimes(2));
+    expect(mockedStream.mock.calls[1]?.[4]).toBe(true);
+    // 两轮用户消息并存，取末条同前例：getByTestId(...).last() 是 Playwright locator API，
+    // vitest 侧惯用 getAllByTestId(...).at(-1)，断言强度不变。
+    expect(screen.getAllByTestId("message-user").at(-1))
+      .toHaveTextContent("常年喝牛奶 小腿肿痛（已补充问诊）");
+  });
+
   // M6 评审修复轮 1（Important 1）：手动「重试」必须与自动重试同口径带上本轮的 intake 标记。
   // 摘要轮失败后若重试不带 intake=true，服务端会把整段摘要当新主诉再追问一次——
   // 正是 spec §5.1 引入 intake 要消灭的「二次追问」循环。
