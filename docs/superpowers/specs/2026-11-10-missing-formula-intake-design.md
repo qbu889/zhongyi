@@ -259,7 +259,7 @@ class LlmClient(Protocol):
 - [x] 模型只出现在检索句润色与 `general_note`，不进入 `sections/citations/定方`；（无 key 轮已证 `sections/citations/定方` 全为本地库内容、`general_note=null`；模型出现在这两处的正向接线由 Task 4 单测覆盖，有 key 真机轮未执行）
 - [x] 无 key 时零网络请求、零灰框，链路可解释；（当前环境无 `LLM_API_KEY`，两轮 `general_note` 均为 `None`，未触发任何 LLM 网络调用）
 - [x] 默认 hashing 测试套件全绿；未删除或放宽任何既有断言；（`pytest -q` → 416 passed / 1 deselected / 1 xfailed；本轮仅改文档，未动任何测试断言）
-- [ ] `/chat/30` 场景按 §10 验收通过，并留下截图或日志。（**未通过 · 环境阻塞**：浏览器 UI 无法执行——运行中的 Next dev 前端把 `/api/*` 代理到默认 `http://localhost:8000`（无监听），导致 `/api/chat`、`/api/chat/sessions` 全部 500，`/formulas` SSR 显示「列表加载失败」。后端等价场景（session 34）已用 curl 全绿留痕，缺的是 `localhost:3000` 上的问诊卡→提交→横幅截图；按约束未重启/改配置该进程。详见 §14）
+- [x] `/chat/30` 场景按 §10 验收通过，并留下截图或日志。（Round 2 真跑（2026-11-30）：`http://localhost:3000/chat` 输入「常年喝牛奶 小腿肿痛」→ 问诊卡（`intake-card`）→ 选「大便=异常」填「便溏」+「冷=异常」→ 点「提交主诉补充」→ 最终轮上屏横幅逐字 `本地库未定出对应经方`（`no-formula-note`）与段标题 `相关条文（语义近邻，未构成辨证）`，提交后问诊卡收起、无 key 无灰框；截图 `/tmp/zhongyi-m6-intake.png`，会话 50。§10 第 4 步「注入 key 灰框出现」仍未执行，见 §14.4。过程与逐条观察见 §14.3）
 
 ## 12. 文档回写（实现完成后）
 
@@ -279,7 +279,7 @@ class LlmClient(Protocol):
 
 ## 14. 实测记录（M6 · Task 7）
 
-环境：后端 `http://localhost:8001`（M6 代码 + `EMBED_BACKEND=bge-m3` + `DATABASE_URL=…/zhongyi_e2e`，`/healthz` 返回 `{"ok":true}`）；**当前无 `LLM_API_KEY`**，故只跑无 key 轮。所有 curl 直连 8001，不经前端。
+环境：后端 `http://localhost:8001`（M6 代码 + `EMBED_BACKEND=bge-m3` + `DATABASE_URL=…/zhongyi_e2e`，`/healthz` 返回 `{"ok":true}`）；**当前无 `LLM_API_KEY`**，故只跑无 key 轮。§14.1–§14.2 的 curl 直连 8001、不经前端；§14.3 为 Round 2 补跑的前端浏览器验收（前端 `next dev --port 3000` + `BACKEND_ORIGIN=http://127.0.0.1:8001`，浏览器一律走 `http://localhost:3000`）。
 
 ### 14.1 全量回归
 
@@ -311,12 +311,23 @@ status=refused  intent=A  formula_resolved=null  general_note=null  prose=""  se
 ```
 `sections=[]`、候选 ≤3、无灰框——FR-3 语义完全不变；`followup` 仅为拒答卡「补充问诊再查」显式入口填充，不自动展开（§4.2）。
 
-### 14.3 e2e 与浏览器 UI（未通过 · 环境阻塞，非 M6 缺陷）
+### 14.3 e2e 与浏览器 UI（Round 2 真跑，2026-11-30）
 
-- `PW_BROWSER_CHANNEL=chrome npx playwright test e2e/chat.spec.ts`：首条用例 `状态机、进度、角标与抽屉`（chat.spec.ts:15）失败——`ask("咳嗽气喘痰白不能平躺")` 后 `getByTestId("intent-badge")` 15s 内未出现；serial 模式其后 7 条未运行。
-- 根因（只读定位，未改断言、未动进程）：运行中的 Next dev 前端把 `/api/*` 代理到默认 `http://localhost:8000`（`next.config.ts` / `.env.example` 的 `BACKEND_ORIGIN` 兜底值；`lsof` 显示 8000 无监听）。证据：同一问句 **直连 8001 返回 `answered`（session 32）**，而 **经前端代理的 `POST /api/chat`、`POST /api/chat/stream`、`GET /api/chat/sessions` 全部 500**，SSR `/formulas` 显示「列表加载失败」（后端实有 423 条）。即前端未以 `BACKEND_ORIGIN=http://127.0.0.1:8001` 启动，与 M6 代码无关。
-- UI 截图：因上述代理阻塞，`localhost:3000/chat` 的问诊卡→提交→横幅流程无法执行，**未产出** `/tmp/zhongyi-m6-intake.png`。已另存一张记录阻塞现状的截图 `/tmp/zhongyi-m6-intake-BLOCKED.png`（侧栏「会话加载失败」、提交后无回答），仅作环境证据，不代表验收通过。
-- 复现/修复（需运维操作，本任务按约束未执行）：以前端正确代理目标重启 dev（例如 `cd frontend && BACKEND_ORIGIN=http://127.0.0.1:8001 npm run dev`），再重跑 Step 2 的 `chat.spec.ts` 与 UI 流程即可；后端 8001 与 8000 均不受影响。
+**运维坑一（Round 1 根因，已由环境修复）**：上一轮 e2e/UI 全部阻塞的根因是前端 dev 启动时漏设 `BACKEND_ORIGIN`，Next 的 `/api/*` 代理回落到默认 `http://localhost:8000`（本机一个无关长期应用占用的端口），`/api/chat`、`/sessions` 全 500。本轮控制器已以 `BACKEND_ORIGIN=http://127.0.0.1:8001` 重启前端，代理实测通畅。**这一条可复发，跑 e2e 前必须先确认前端代理指向 8001。**
+
+**运维坑二（本轮新发现，已修配置）**：重启后的进程是 `next dev --port 3000`（绑定 `*:3000`，无 `--hostname`）。Next 16.4.3 dev 对 Host 为 `127.0.0.1` 的请求拦 dev 资源：HTML 能出，但 `/_next/*` 分块 404、HMR WebSocket 握手被拒 → React 永不 hydrate → 页面能渲染却完全不交互。`playwright.config.ts` 的 `FRONTEND_ORIGIN` 原值 `http://127.0.0.1:3000` 因此首条用例必红（问题文本停在 composer 里发不出去）。本轮将其改为 `http://localhost:3000`（一行寻址配置，**未触碰任何断言**），与验收约束「浏览器一律走 localhost:3000」对齐。对照证据：同一 Playwright 脚本 `127.0.0.1:3000` 下 `intent-badge/answer-body` 全为 0、`localhost:3000` 下全部出现。注意：配置里 webServer 的 `--hostname 127.0.0.1` 启动路径本轮无法在不杀现有进程的前提下复验，CI 全新起服场景留待下次。
+
+**e2e 结果**：`PW_BROWSER_CHANNEL=chrome npx playwright test e2e/chat.spec.ts` → **8 条中 7 通过、1 失败**（serial 套件跑到第 5 条中止，第 6–8 条单独补跑全绿）：
+- ✓ 状态机、进度、角标与抽屉 / 方剂卡与详情页剂量一致 / 剂量诚实 / 医案回答与抽屉原文（套件内 1–4，36.6s 含失败条）
+- ✘ `chat.spec.ts:133 拒答卡：无自由发挥、兜底按钮置灰、候选 chips 对齐后端`，失败在 :167 `await expect(page.getByTestId("answer-body")).toBeVisible()`（element(s) not found，30s）。定位（只读，未改断言）：该用例点击 `candidates[0]`（实测标题 `问21（妇科/疑难类）`）后断言「新轮进入 answered 正文」——这是 M4 时代的实测行为；M6 之后该标题问句走「门禁通过但定不出经方 → 自动问诊」，后端实测返回 `status=needs_more_info`、`followup=3`、`sections=['相关条文（语义近邻，未构成辨证）','定方']`（session 45 第 2 轮回读证实），前端正确地展示了问诊卡。**行为符合 §11 第 1 条，是 e2e 尾部断言未随 M6 规格更新**（M6 各轮从未真跑过这条 e2e 所以没暴露）。按约束不自行改断言，报告待裁决。
+- ✓（单独补跑）问诊卡：键盘选择并提交 (439ms) / 会话：URL 落定、回放与删除 (807ms) / 新会话：真实浏览器里清空转录并重启会话机制 (717ms)
+
+**UI 真机验收（Playwright + 系统 Chrome，`http://localhost:3000/chat`，全程无 JS/网络错误）**，逐步实际观察：
+1. 输入「常年喝牛奶 小腿肿痛」Enter → 出现 `intake-card`（h3=「补充问诊信息」，followup 3 条逐字上屏）；后端该轮 `headline=信息还不够，先按十问补充：` 在载荷里，但 UI 的 needs_more_info 轮只渲染问诊卡+followup，该固定文案**未单独上屏**（如实记录，非本轮改动引入）。
+2. 七条基准 tab 选「大便=异常」（`aria-checked=true`）并在补充说明填「便溏」；十问 tab 选「冷=异常」。
+3. 点「提交主诉补充」→ URL 落定 `/chat/50`；摘要轮用户消息上屏为「常年喝牛奶 小腿肿痛（已补充问诊）」（Task 5 displayQuestion 口径），落库的是摘要原文 `主诉补充（问诊卡）：\n基准：大便=异常（便溏）\n十问：冷=异常`（`GET /api/chat/50` 复核）。
+4. 最终轮断言上屏：横幅 `no-formula-note` 文本逐字=`本地库未定出对应经方` ✓；段标题 `相关条文（语义近邻，未构成辨证）` ✓；无 key → 无灰框（「通用框架说明（非本库内容）：」不存在）✓；提交后 `intake-card` 数量=0 ✓。
+5. 截图：`/tmp/zhongyi-m6-intake.png`（全页，含问诊轮与最终轮）；过程图 `/tmp/zhongyi-m6-intake-step2.png`、`-step4.png`。上一轮的阻塞现状图 `/tmp/zhongyi-m6-intake-BLOCKED.png` 已删除。
 
 ### 14.4 有 key 轮（未执行）
 

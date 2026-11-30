@@ -9,7 +9,10 @@ const frontendDir = __dirname;
 // 端口现实（终审 R20）：8000 被本机无关应用长期占用，绝不可用。
 // e2e 后端固定 8001——`backend/scripts/start_e2e.sh` 认 E2E_PORT，默认库 zhongyi_e2e。
 export const BACKEND_ORIGIN = "http://127.0.0.1:8001";
-export const FRONTEND_ORIGIN = "http://127.0.0.1:3000";
+// M6 Task 7 实测订正（Round 2）：本机复用的 `next dev` 是 `next dev --port 3000`（绑定 `*:3000`，IPv6/IPv4 双栈）。
+// Next 16 dev 对非规范 Host 拦 dev 资源——`http://127.0.0.1:3000` 能拿到 HTML，但 `/_next/*` 分块 404、
+// HMR WebSocket 握手被拒，React 永不 hydrate，所有对话用例必红。浏览器侧因此必须走 `http://localhost:3000`。
+export const FRONTEND_ORIGIN = "http://localhost:3000";
 
 // 浏览器获取（终审 R21）：本机没有 Playwright 浏览器缓存，但装了系统 Chrome。
 // 设 PW_BROWSER_CHANNEL=chrome 用系统浏览器跑；不设则回落到 Playwright 自带的 chromium
