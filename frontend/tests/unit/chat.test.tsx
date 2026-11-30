@@ -323,6 +323,10 @@ describe("ChatPanel", () => {
     // 表单收起，且 refused 轮下面没有辨证，故不得出现「基于不完整信息」提示条。
     expect(screen.queryByTestId("intake-card")).not.toBeInTheDocument();
     expect(screen.queryByTestId("intake-skip-note")).not.toBeInTheDocument();
+    // M6 终审 Important 1（裁决：隐藏，不是禁用）：skip 后问诊卡被渲染门收起，
+    // 「补充问诊再查」入口必须一并撤下——留着就是点了 dispatch open_intake 但
+    // 什么都不发生的静默死控件；隐藏与 spec §4.2「不点击不产生额外请求」一致。
+    expect(screen.queryByTestId("intake-entry")).not.toBeInTheDocument();
   });
 
   // 同一条收口口径的提交路径：onSubmit 必须 dispatch submit_intake，否则旧轮问诊卡永远挂在
@@ -353,6 +357,51 @@ describe("ChatPanel", () => {
     expect(mockedStream.mock.calls[1]?.[4]).toBe(true);
     expect(screen.queryByTestId("intake-card")).not.toBeInTheDocument();
     expect(screen.getAllByTestId("refusal-card")).toHaveLength(1);
+    // M6 终审 Important 1：提交路径同样要撤下入口（intakeSubmitted 与 intakeSkipped 同门）。
+    expect(screen.queryByTestId("intake-entry")).not.toBeInTheDocument();
+  });
+
+  // M6 终审 Important 3（同根因的未记账本缺陷）：intake 轮仍拒答时，用户主动从拒答卡
+  // 再补一轮问诊是允许的（spec 非目标禁的是「自动」多轮追问），但上屏 display 必须基于
+  // 本轮原始问题 turn.question，而不是在已带「（已补充问诊）」的 displayQuestion 上再叠
+  // 第二层后缀；拿不到原始主诉时宁可显示摘要。
+  it("does not stack a second 「（已补充问诊）」 suffix when the intake turn is refused again", async () => {
+    mockedStream.mockImplementation(async (_q, _sid, handlers: SseHandlers) => {
+      handlers.onDone?.({
+        ...done,
+        answer: { ...answer, intent: "A", status: "refused", sections: [], prose: "",
+                  followup: ["部位？", "寒热汗出？", "二便？"],
+                  candidates: [{ ref_type: "case", ref_id: 99, title: "问99", anchor: "a", snippet: "" }] },
+      });
+    });
+    render(<ChatPanel />);
+    await userEvent.type(screen.getByTestId("composer"), "常年喝牛奶 小腿肿痛{Enter}");
+
+    // 第一次进入：冷拒答轮 → 展开问诊卡 → 提交（上屏 原始主诉（已补充问诊））。
+    await userEvent.click(await screen.findByTestId("intake-entry"));
+    let intake = await screen.findByTestId("intake-card");
+    let appetite = within(intake).getByRole("radiogroup", { name: "胃口" });
+    await userEvent.click(within(appetite).getByRole("radio", { name: "正常" }));
+    await userEvent.click(within(intake).getByRole("button", { name: "提交主诉补充" }));
+    await waitFor(() => expect(mockedStream).toHaveBeenCalledTimes(2));
+    expect(screen.getAllByTestId("message-user").at(-1))
+      .toHaveTextContent("常年喝牛奶 小腿肿痛（已补充问诊）");
+
+    // 第二次进入：intake 轮仍拒答 → 再展开、再提交。入口取末条：
+    // 修复后旧轮入口已撤下，修复前多条并存时 .at(-1) 也指向最新一轮，用例两态稳定。
+    const entries = await screen.findAllByTestId("intake-entry");
+    await userEvent.click(entries[entries.length - 1]);
+    intake = await screen.findByTestId("intake-card");
+    appetite = within(intake).getByRole("radiogroup", { name: "胃口" });
+    await userEvent.click(within(appetite).getByRole("radio", { name: "正常" }));
+    await userEvent.click(within(intake).getByRole("button", { name: "提交主诉补充" }));
+    await waitFor(() => expect(mockedStream).toHaveBeenCalledTimes(3));
+
+    const onScreen = screen.getAllByTestId("message-user").map((node) => node.textContent ?? "");
+    expect(onScreen.some((text) => text.includes("（已补充问诊）（已补充问诊）"))).toBe(false);
+    // 第三轮 display：基于本轮原始问题（摘要）+ 单层后缀，而不是在上一轮 display 上拼接。
+    expect(onScreen[onScreen.length - 1]).toContain("主诉补充（问诊卡）");
+    expect(onScreen[onScreen.length - 1]).toContain("（已补充问诊）");
   });
 
   // M6 评审修复轮 1（Important 1）：手动「重试」必须与自动重试同口径带上本轮的 intake 标记。

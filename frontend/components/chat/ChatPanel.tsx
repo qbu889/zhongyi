@@ -129,21 +129,31 @@ export function ChatPanel({
                     {/* M6 Task 6：拒答卡标题用 displayQuestion（摘要轮显示原始主诉，
                         spec §5.1）；A/F 冷拒答 followup 非空时挂显式问诊入口，
                         不点击不产生任何额外请求（spec §4.2）。 */}
+                    {/* M6 终审 Important 1（裁决：隐藏，不是禁用）：skip/提交后问诊卡
+                        被渲染门收起，入口必须同门撤下——留着就是点了 dispatch
+                        open_intake 却什么都不发生的静默死控件；隐藏与 §4.2
+                        「不点击不产生额外请求」的语义一致。 */}
                     <RefusalCard answer={turn.answer} question={turn.displayQuestion}
                       onAsk={sendQuestion}
                       onOpenIntake={turn.answer.followup.length > 0
+                        && !turn.intakeSkipped && !turn.intakeSubmitted
                         ? () => dispatch({ type: "open_intake", id: turn.id })
                         : undefined} />
                     {/* M6 Task 6 修复轮 1（评审裁决 1）：skip/submit 只置 intakeSkipped/intakeSubmitted
                         而不复位 intakeOpen，故本卡必须自己收起——否则 refused 轮的表单常开，
                         「补充问诊再查」还能重复 open_intake。 */}
+                    {/* M6 终审 Important 3：二次入口不禁止——spec 的非目标禁的是「自动」多轮追问，
+                        用户主动从仍拒答的 intake 轮再补一轮问诊是允许路径。但 display 一律基于
+                        本轮原始问题 turn.question（needs_more_info 分支同口径），不是在已带
+                        「（已补充问诊）」的 displayQuestion 上再叠第二层后缀；拿不到原始主诉时
+                        宁可显示摘要。 */}
                     {turn.intakeOpen && !turn.intakeSkipped && !turn.intakeSubmitted && (
                       <IntakeCard followup={turn.answer.followup}
                         initialText={turn.displayQuestion}
                         onSubmit={(summary) => {
                           dispatch({ type: "submit_intake", id: turn.id });
                           sendQuestion(summary, {
-                            intake: true, display: `${turn.displayQuestion}（已补充问诊）`,
+                            intake: true, display: `${turn.question}（已补充问诊）`,
                           });
                         }}
                         onSkip={() => dispatch({ type: "skip_intake", id: turn.id })} />

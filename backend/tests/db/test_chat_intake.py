@@ -309,3 +309,78 @@ def test_intake_retrieval_consumes_rewritten_text(db_session, monkeypatch):
     service.answer_question(db_session, "主诉补充（问诊卡）：大便=异常（便溏）",
                             session_id=chat.id, llm=_RewriteLlm(), intake=True)
     assert captured and all(q == "润色后的检索句" for q in captured)
+
+
+# ---- M6 终审修复波 ----
+
+def test_no_key_chain_never_calls_httpx_post(db_session, monkeypatch):
+    """终审 Important 2（spec §10 逐字点名，此前只交付了前半句）。
+
+    无 key（FakeLlm）→ general_note is None 早已钉住；此例把 llm 模块的 httpx.post
+    换成 AssertionError 陷阱，再跑 intake answered 与 intake refused 两轮全链路
+    （classify/检索/构建/rewrite_query/compose/general_note 触发点全过一遍）——
+    两跑全绿即证明该链路对 httpx.post 零调用。
+    """
+    def _trap(*_args, **_kwargs):
+        raise AssertionError("无 key（FakeLlm）链路不得发起任何 httpx.post 网络调用")
+
+    monkeypatch.setattr("app.rag.llm.httpx.post", _trap)
+
+    _wire(monkeypatch, decision=GateDecision(False), built=_answer(False))
+    answered = service.answer_question(
+        db_session, "主诉补充（问诊卡）：脉=异常（脉沉）",
+        session_id=_session_with(db_session, "常年喝牛奶 小腿肿痛").id,
+        llm=FakeLlm(), intake=True).answer
+    assert answered.status == "answered"
+    assert answered.general_note is None
+
+    _wire(monkeypatch, decision=GateDecision(True, "below_threshold", []), built=_answer(False))
+    refused = service.answer_question(
+        db_session, "主诉补充（问诊卡）：大便=异常（便溏）",
+        session_id=_session_with(db_session, "常年喝牛奶 小腿肿痛").id,
+        llm=FakeLlm(), intake=True).answer
+    assert refused.status == "refused"
+    assert refused.general_note is None
+
+
+def test_last_user_text_skips_stored_summary_lines(db_session, monkeypatch):
+    """终审 Important 3（裁决 b）+ Important 4：重试轮的 prior 必须是原始主诉。
+
+    账本 Task 5「Task 7 真机验收必须钉」的断线重试退化：首轮 intake 已把摘要落库，
+    重试轮再发同一摘要时 _last_user_text 若取「最后一条 user」就得到「摘要\\n摘要」。
+    修法是在 Python 侧从最新往回筛，跳过以 INTAKE_SUMMARY_PREFIX 开头的行——
+    要能继续往前找，而不是直接返回 None。
+    """
+    # Important 4：后端唯一出处，逐字 = spec 固定文案（与前端 lib/intake.ts 常量对齐）。
+    assert service.INTAKE_SUMMARY_PREFIX == "主诉补充（问诊卡）："
+
+    captured: list[str] = []
+    _wire(monkeypatch, decision=GateDecision(False), built=_answer(True))
+    monkeypatch.setattr("app.rag.service.retriever.search",
+                        lambda _s, q, **k: captured.append(q) or SimpleNamespace(hits=[]))
+    chat = _session_with(db_session, "常年喝牛奶 小腿肿痛")
+    summary = f"{service.INTAKE_SUMMARY_PREFIX}\n基准：脉=异常（脉沉）"
+    db_session.add(ChatMessage(session_id=chat.id, role="user", content={"text": summary}))
+    db_session.flush()
+
+    resp = service.answer_question(db_session, summary, session_id=chat.id,
+                                   llm=FakeLlm(), intake=True)
+    # headline = prior or question：断它等于直接断 _last_user_text 取到了真正的原始主诉。
+    assert resp.answer.headline == "常年喝牛奶 小腿肿痛"
+    assert captured and all("常年喝牛奶 小腿肿痛" in q for q in captured)
+    assert not any(q.startswith(f"{summary}\n") for q in captured)  # 不再是「摘要\n摘要」
+
+
+def test_prior_falls_back_to_none_when_only_summaries_stored(db_session, monkeypatch):
+    # 边界（终审 Important 3）：全会话只有摘要轮时继续往前找不到原始主诉 →
+    # prior 为 None，build_retrieval_text 退化为摘要本身（spec §5.2 的兜底语义），不报错。
+    captured: list[str] = []
+    _wire(monkeypatch, decision=GateDecision(False), built=_answer(True))
+    monkeypatch.setattr("app.rag.service.retriever.search",
+                        lambda _s, q, **k: captured.append(q) or SimpleNamespace(hits=[]))
+    only_summary = f"{service.INTAKE_SUMMARY_PREFIX}\n基准：汗=异常（自汗）"
+    chat = _session_with(db_session, only_summary)
+    retry = f"{service.INTAKE_SUMMARY_PREFIX}\n基准：脉=异常（脉沉）"
+    service.answer_question(db_session, retry, session_id=chat.id,
+                            llm=FakeLlm(), intake=True)
+    assert captured and captured[0] == retry

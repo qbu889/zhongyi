@@ -2,7 +2,6 @@
 
 from app.db.models import Case, Formula
 from app.rag import builders
-from app.rag.gate import DISCLAIMER
 from app.search.query import MATCH_EXACT, Hit
 
 

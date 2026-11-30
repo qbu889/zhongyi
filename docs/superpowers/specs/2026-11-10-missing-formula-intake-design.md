@@ -257,7 +257,7 @@ class LlmClient(Protocol):
 - [x] 问诊提交使用原始主诉 + 摘要重查，且该轮不二次追问；（M6 无 key 真机 curl：intake 轮 `headline=常年喝牛奶 小腿肿痛`、`followup=0`、`status=answered`；历史落库为摘要原文，拼接检索句不落库。详见 §14）
 - [x] 冷拒答行为与 FR-3 完全不变；（M6 无 key 真机 curl：`乳腺癌靶向药有哪些` → `refused` + `sections=[]` + 候选 3 + `general_note=null`；`test_chat_api.py` 该用例未放宽。详见 §14）
 - [x] 模型只出现在检索句润色与 `general_note`，不进入 `sections/citations/定方`；（无 key 轮已证 `sections/citations/定方` 全为本地库内容、`general_note=null`；模型出现在这两处的正向接线由 Task 4 单测覆盖，有 key 真机轮未执行）
-- [x] 无 key 时零网络请求、零灰框，链路可解释；（当前环境无 `LLM_API_KEY`，两轮 `general_note` 均为 `None`，未触发任何 LLM 网络调用）
+- [x] 无 key 时零网络请求、零灰框，链路可解释；（终审修复波补齐本节点名的网络层实测：`tests/db/test_chat_intake.py::test_no_key_chain_never_calls_httpx_post` 把 `app.rag.llm.httpx.post` 换成 AssertionError 陷阱，跑 intake answered 与 intake refused 两轮全链路（FakeLlm，classify/检索/构建/rewrite_query/compose/general_note 触发点全过），全绿即证 `httpx.post` 零调用且两轮 `general_note is None`。此前该勾仅有环境推断（无 key、两轮 None）支撑，见 §14.6 第 2 条）
 - [x] 默认 hashing 测试套件全绿；未删除或放宽任何既有断言；（`pytest -q` → 416 passed / 1 deselected / 1 xfailed；后端 pytest 断言一字未动；e2e 有一处既有断言（`chat.spec.ts` 拒答卡用例尾部）按 §4.1 规格变更被替换，替换为净增强——保留原两条，新增 `intake-card` 可见、`answer-body` 计数 0、回读 `/api/chat/{id}` 断言 `status/followup.length/formula_resolved`，理由见 §14.3）
 - [x] `/chat/30` 场景按 §10 验收通过，并留下截图或日志。（Round 2 真跑（2026-11-30）：`http://localhost:3000/chat` 输入「常年喝牛奶 小腿肿痛」→ 问诊卡（`intake-card`）→ 选「大便=异常」填「便溏」+「冷=异常」→ 点「提交主诉补充」→ 最终轮上屏横幅逐字 `本地库未定出对应经方`（`no-formula-note`）与段标题 `相关条文（语义近邻，未构成辨证）`，提交后问诊卡收起、无 key 无灰框；截图 `/tmp/zhongyi-m6-intake.png`，会话 50。§10 第 4 步「注入 key 灰框出现」仍未执行，见 §14.4。过程与逐条观察见 §14.3）
 
@@ -348,11 +348,23 @@ export LLM_API_KEY=… LLM_BASE_URL=… LLM_MODEL=…
 
 ### 14.5 遗留（保持原样，不借本次改动放宽）
 
-- 断线后手动重试的摘要轮，后端 `_last_user_text` 读到上一条摘要本身，检索句退化为「摘要\n摘要」——不再二次追问，但丢失原始主诉（账本 Task 5 minor，已单列工单）。
-- skip/提交后拒答卡上的「补充问诊再查」按钮仍可点但无可见效果（账本 Task 6 minor）。
+- 断线后手动重试的摘要轮，后端 `_last_user_text` 读到上一条摘要本身，检索句退化为「摘要\n摘要」——不再二次追问，但丢失原始主诉（账本 Task 5 minor，已单列工单）。**（终审修复波已收口：`_last_user_text` 跳过摘要行继续往前找，见 §14.6 第 3 条。）**
+- skip/提交后拒答卡上的「补充问诊再查」按钮仍可点但无可见效果（账本 Task 6 minor）。**（终审修复波已收口：入口同门撤下，见 §14.6 第 1 条。）**
 - F 类组合问句 `build_composite` 丢弃辨证链定出的方（§5.4）。
 - `merge_hits` 通道优先级截断导致字面命中被饿死。
 - 语义验收 `test_semantic_acceptance_with_bge_m3` 的 `杏核仁`（第 15）、`麻黄`（第 19）两条期望仍红；短症状 `眩晕` top1 0.526 仍低于 0.55 被拒。
 - `general_note` 的反幻觉只有 prompt 约束，无机制性校验（§6.3 残余风险）。
 - **（Round 3 新增）`app/db/session.py::get_session` 每请求新建 `create_engine` 且不 dispose**：长跑后 100 条 idle PG 连接占满 `max_connections`，8001 所有 DB 路由 500（§14.3 运维坑五）。本轮靠 SIGTERM 泄漏的 idle 后端进程就地恢复，代码修复另列工单。
 - **（Round 3 新增）e2e 会话累积撞侧栏 50 条显示上限**：`chat.spec.ts` 会话删除用例的 `before-1` 断言在存量 >42 时套件内必红（§14.3 运维坑四）。需运维清理历史 e2e 会话，或给用例加自带清理（改断言属后续任务，本轮未动）。
+
+### 14.6 终审修复波（M6 终审后唯一一次修复派发，4 条 Important 打包）
+
+终审结论 Ready to merge: With fixes，无 Critical。四条 Important 的落地（提交与 RED/GREEN 证据见 `.superpowers/sdd/2026-11-10-missing-formula-intake/task-final-fix-report.md`）：
+
+1. **skip/提交后拒答卡「补充问诊再查」死按钮（Important 1）** — 裁决为**隐藏**而非禁用：`ChatPanel.tsx` 拒答分支的 `onOpenIntake` 加与问诊卡渲染同一条门 `!turn.intakeSkipped && !turn.intakeSubmitted`，命中时传 `undefined`，`RefusalCard` 既有双守卫不再渲染入口。隐藏与 §4.2「不点击不产生额外请求」一致；禁用会留一个必死的按钮。测试：`chat.test.tsx` 在既有用例「collapses back to a single refusal card...」「collapses the refusal-card intake once...」内各加一条 skip/提交后 `intake-entry` 不在文档的断言（净增强，旧断言未动）。
+2. **spec §10 点名的「`httpx.post` 未被调用」测试补齐（Important 2）** — `tests/db/test_chat_intake.py::test_no_key_chain_never_calls_httpx_post`：monkeypatch `app.rag.llm.httpx.post` 为 `raise AssertionError`，跑 intake answered + intake refused 两轮全链路（FakeLlm），全绿即证明零调用。§11 第 5 项的勾改为由该用例支撑（见上方改写后的括注）。
+3. **断线重试「摘要\n摘要」退化（Important 3，裁决取 (b) 一行修）** — `service.py::_last_user_text` 从「取最后一条 user」改为「从最新往回筛，跳过以 `INTAKE_SUMMARY_PREFIX` 开头的行并继续往前找；全为摘要轮才返回 None（退化为摘要本身，§5.2 兜底）」。理由：M6 产品意图是「重查必须带上原始主诉」，(a) 只钉现状不解决问题。同根因的前端双后缀一并修：refused 分支 `display` 从 `${turn.displayQuestion}（已补充问诊）` 改为 `${turn.question}（已补充问诊）`——与 needs_more_info 分支同口径基于本轮原始问题，拿不到原始主诉的路径宁可显示摘要也不叠第二层后缀。测试：`test_last_user_text_skips_stored_summary_lines`（headline/检索句双断）、`test_prior_falls_back_to_none_when_only_summaries_stored`（None 兜底）、`chat.test.tsx` 新用例「does not stack a second 「（已补充问诊）」 suffix...」（refused 轮二次进入并提交后上屏无双后缀）。
+   **二次入口不禁止——判断记录**：spec §2 非目标禁的是「自动」多轮递进追问；用户在仍拒答的 intake 轮**主动**点「补充问诊再查」再补一轮问诊是允许路径（每轮入口只在该轮未 skip/未提交时出现，不点击零请求），本轮不收口、不新增限制。
+4. **`INTAKE_SUMMARY_PREFIX` 单一出处（Important 4）** — 前端 `lib/intake.ts` 导出 `INTAKE_SUMMARY_PREFIX = "主诉补充（问诊卡）："`，`formatIntakeSummary` 的模板与 `history.ts` 的反推都引用它（三处字面量收敛为两处：前端导出 + 后端 `service.INTAKE_SUMMARY_PREFIX`，跨语言无法共享由两侧各一条断言钉：`lib.test.ts` 断常量逐字 = spec 固定文案且 `formatIntakeSummary` 输出 `startsWith` 该常量、`historyToTurns` 反推共用同一出处；`test_last_user_text_skips_stored_summary_lines` 断后端常量逐字并直接用它构造摘要）。改前缀不再可能只生效一侧。
+5. **顺手项** — `backend/tests/db/test_formula_flag.py:5` 未使用的 `DISCLAIMER` 导入已删（纯卫生项，不动断言）。
+6. **全量回归** — 后端 `pytest -q` 416 → 419 passed（+3 新用例），`1 deselected / 1 xfailed` 不变；前端 `vitest run` 155 → 158 passed（+3 新用例），`tsc --noEmit` EXIT=0；既有断言零放宽零删除（本轮测试改动全部为净增强）。本轮按派发约束未跑 Playwright。
