@@ -32,7 +32,8 @@ def test_report_exposes_all_seven_lists(db_session):
                                              "absent": 219, "unknown_unit": 26}
     assert sum(report.dose_state_distribution.values()) == report.counters["item_total"]
     assert report.counters["herb_without_taste"] == 1        # 「(鼯)鼠」
-    assert report.counters["herb_without_flavor"] == 96
+    # 2026-12-22 气味列回填后：379 - 376 = 3（蒴翟细叶 / (鼯)鼠 / 蜘蛛）
+    assert report.counters["herb_without_flavor"] == 3
     # ⑦
     assert report.pending_queue["total"] == 64
     assert report.pending_queue["by_reason"]["no_formula_name"] == 57

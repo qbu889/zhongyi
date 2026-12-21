@@ -56,19 +56,21 @@ def test_herb_list_matches_ancient_name(indexed):
 
 def test_herb_missing_flavor_is_explicit_not_invented(indexed):
     """无性味值必须回报 missing，而不是空串让前端自己猜。"""
-    payload = indexed.get("/api/herbs", params={"q": "丹砂"}).json()
-    herb = next(i for i in payload["items"] if i["name"] == "丹砂")
+    payload = indexed.get("/api/herbs", params={"q": "蒴翟细叶"}).json()
+    herb = next(i for i in payload["items"] if i["name"] == "蒴翟细叶")
     assert herb["flavor"] is None
     assert herb["flavor_state"] == "missing"
     assert herb["flavor_source_state"] == "missing"
 
     missing = indexed.get("/api/herbs", params={"flavor_state": "missing"}).json()
-    # 实测 100 味无值 = 88 无标记 + 8 标记后无值 + 4 标记有信号但抽不出值（旋华/蠡鱼/萆薢/雀瓮）
-    assert missing["total"] == 100
+    # 2026-12-22 气味列回填后实测 3 味无味：蒴翟细叶整列 `—`（missing）
+    # + (鼯)鼠「微温」、蜘蛛「味缺,性微寒」（有文无味，marker_empty）
+    assert missing["total"] == 3
+    assert {i["name"] for i in missing["items"]} == {"蒴翟细叶", "(鼯)鼠", "蜘蛛"}
     assert all(i["flavor"] is None for i in missing["items"])
 
     present = indexed.get("/api/herbs", params={"flavor_state": "present"}).json()
-    assert present["total"] == 279
+    assert present["total"] == 376
 
 
 def test_herb_taste_and_organ_filters(indexed):

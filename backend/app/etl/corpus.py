@@ -16,6 +16,15 @@ EXCLUDED_ARTIFACTS = {
     "03-金匮/方剂交叉校验.md",
     "03-金匮/方剂剂量换算.md",
 }
+# 2026-12 蒸馏新增的导航/补充文档：尚无对应 ETL 解析器，显式排除在 RAG 语料之外
+# （总索引/篇目/目录是导航，不是源；诊疗日志/辨证要点待定是否接入，先不静默混进 framework）
+EXCLUDED_SUPPLEMENTS = {
+    "00-总索引.md",
+    "01-内经/素问篇目总览.md",
+    "06-医案/汉唐文章目录.md",
+    "06-医案/汉唐诊疗日志.md",
+    "汉唐方剂辨证要点.md",
+}
 # 防御性兜底：历史上存在过的全角括号陈旧副本（当前语料实测 0 个匹配）
 _STALE_MARKERS = ("(", ")")
 
@@ -27,7 +36,7 @@ def rel_key(path: Path) -> str:
 
 def is_included(path: Path) -> bool:
     key = rel_key(path)
-    if path.name in EXCLUDED_NAMES or key in EXCLUDED_ARTIFACTS:
+    if path.name in EXCLUDED_NAMES or key in EXCLUDED_ARTIFACTS or key in EXCLUDED_SUPPLEMENTS:
         return False
     return not any(marker in path.name for marker in _STALE_MARKERS)
 

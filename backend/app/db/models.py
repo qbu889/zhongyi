@@ -138,7 +138,7 @@ class Herb(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(Text, unique=True)      # 本经古名，如 牡桂/茈胡
     alias: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
-    flavor: Mapped[str | None] = mapped_column(Text)          # 取自产地列的【性味】，非源表气味列
+    flavor: Mapped[str | None] = mapped_column(Text)          # 五味：优先取源表「气味」列，占位时回退产地列【性味】
     flavor_source_state: Mapped[str] = mapped_column(Text, default="missing")
     effects: Mapped[str | None] = mapped_column(Text)
     indications: Mapped[str | None] = mapped_column(Text)

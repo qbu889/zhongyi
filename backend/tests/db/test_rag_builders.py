@@ -90,7 +90,8 @@ def test_case_marks_incomplete_doses(db_session):
 
 def test_herb_answer_declares_missing_flavor(db_session):
     run_reindex(db_session)
-    hid = db_session.scalar(select(Herb.id).where(Herb.name == "丹砂"))
+    # 2026-12-22 气味列回填后，全库仅 蒴翟细叶 整列 `—`（丹砂 已回填「甘,微寒无毒」）
+    hid = db_session.scalar(select(Herb.id).where(Herb.name == "蒴翟细叶"))
     ans = builders.build_herb(db_session, hid)
     body = " ".join(line for s in ans.sections for line in s.lines)
     assert "本经未载性味" in body
