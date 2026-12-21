@@ -164,7 +164,7 @@ def _acupoint(session: Session, acupoint_id: int) -> EvidenceRefOut:
     symptoms = list(session.scalars(
         select(AcupointSymptom).where(AcupointSymptom.acupoint_id == a.id)
         .order_by(AcupointSymptom.id)))
-    fields = {"id": a.id, "name": a.name, "meridian": a.meridian, "role": a.role,
+    fields = {"id": a.id, "name": a.name, "meridian": a.meridian or None, "role": a.role,
               "location": a.location, "actions": a.actions,
               "symptoms": [{"symptom": s.symptom, "source_doc": s.source_doc}
                            for s in symptoms]}

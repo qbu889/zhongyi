@@ -95,6 +95,15 @@ def test_herb_answer_declares_missing_flavor(db_session):
     ans = builders.build_herb(db_session, hid)
     body = " ".join(line for s in ans.sections for line in s.lines)
     assert "本经未载性味" in body
+    # 性独立入库后：(鼯)鼠 有性无味 → 回答给「性微温（本经未载味）」，不再整条说未载
+    hid2 = db_session.scalar(select(Herb.id).where(Herb.name == "(鼯)鼠"))
+    ans2 = builders.build_herb(db_session, hid2)
+    body2 = " ".join(line for s in ans2.sections for line in s.lines)
+    assert "性微温（本经未载味）" in body2
+    # 大黄 性味俱全：味苦，性大寒
+    hid3 = db_session.scalar(select(Herb.id).where(Herb.name == "大黄"))
+    ans3 = builders.build_herb(db_session, hid3)
+    assert "味苦，性大寒" in [line for s in ans3.sections if s.title == "性味" for line in s.lines]
 
 
 def test_acupoints_from_symptom_table(db_session):

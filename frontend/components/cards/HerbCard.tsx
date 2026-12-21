@@ -1,13 +1,14 @@
 import Link from "next/link";
 
 import type { HerbDetail } from "@/lib/types";
+import { herbTasteText } from "@/lib/format";
 
 export function HerbCard({ herb }: { herb: HerbDetail }) {
   return (
     <article data-testid="herb-card" className="mt-3 rounded border border-line p-3 text-sm">
       <h4 className="font-serif text-base font-semibold">{herb.name}</h4>
       <p className="mt-1">
-        性味：{herb.flavor_state === "missing" ? "本经未载性味" : herb.flavor}
+        性味：{herbTasteText(herb)}
         {herb.taste_group && (
           <Link className="ml-2 text-cinnabar underline"
             href={`/herbs?taste_group=${encodeURIComponent(herb.taste_group)}`}>

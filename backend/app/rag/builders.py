@@ -8,6 +8,7 @@ from app.db.models import (
     Acupoint, AcupointSymptom, Case, Formula, FormulaDoseVariant, FormulaEvidence,
     FormulaItem, Herb,
 )
+from app.embed.chunk import herb_taste_text
 from app.rag import intent as intent_mod
 from app.rag.gate import DISCLAIMER
 from app.rag.schemas import Answer, Citation, DoseLine, Section, citation_from_hit
@@ -95,7 +96,7 @@ def build_formula(session, formula_id: int) -> Answer:
 
 def build_herb(session, herb_id: int) -> Answer:
     herb = session.get(Herb, herb_id)
-    taste = herb.flavor if herb.flavor else "本经未载性味"
+    taste = herb_taste_text(herb)
     sections = [Section(title="性味", lines=[taste])]
     if herb.alias:
         sections.append(Section(title="别名", lines=["、".join(herb.alias)]))

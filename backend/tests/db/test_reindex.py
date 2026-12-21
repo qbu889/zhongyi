@@ -27,6 +27,20 @@ def test_first_reindex_publishes_a_version(db_session):
     assert row.embedding_model_version == report.embedding_model_version
 
 
+def test_forced_reindex_twice_does_not_duplicate_acupoints_or_chunks(db_session):
+    """回归：奇穴 meridian 曾为 NULL（UNIQUE 不命中）→ 第二次全量 reindex 多插 11 个穴位、多 11 条切片。"""
+    from app.db.models import Acupoint
+
+    first = reindex.run_reindex(db_session, embedder=embedder.HashingEmbedder())
+    db_session.commit()
+    second = reindex.run_reindex(db_session, embedder=embedder.HashingEmbedder(), force=True)
+    db_session.commit()
+
+    assert second.chunks == first.chunks == 1818
+    assert db_session.scalar(select(func.count()).select_from(Acupoint)) == 346
+    assert db_session.scalar(select(func.count()).select_from(ChunkVector)) == first.chunks
+
+
 def test_reindex_with_unchanged_inputs_is_noop(db_session):
     first = reindex.run_reindex(db_session, embedder=embedder.HashingEmbedder())
     db_session.commit()

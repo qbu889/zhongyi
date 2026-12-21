@@ -181,6 +181,7 @@ export interface HerbListItem {
   name: string;
   alias: string[];
   flavor: string | null;
+  nature: string | null;
   flavor_state: "present" | "missing";
   flavor_source_state: string;
   taste_group: string | null;

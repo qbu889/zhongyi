@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import type { HerbDetail } from "@/lib/types";
+import { herbTasteText } from "@/lib/format";
 
 import { DetailFrame } from "./DetailFrame";
 
@@ -11,7 +12,7 @@ export function HerbDetailView({ herb }: { herb: HerbDetail }) {
       <dl className="grid grid-cols-[5rem_1fr] gap-x-3 gap-y-2 text-sm">
         <dt className="text-ink/70">性味</dt>
         <dd>
-          {herb.flavor_state === "missing" ? "本经未载性味" : herb.flavor}
+          {herbTasteText(herb)}
           {herb.taste_group && (
             <Link className="ml-2 text-cinnabar underline"
               href={`/herbs?taste_group=${encodeURIComponent(herb.taste_group)}`}>

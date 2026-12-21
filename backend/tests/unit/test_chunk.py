@@ -25,6 +25,23 @@ def test_same_batch_order_is_stable():
     assert one == two
 
 
+def test_herb_taste_text_reports_nature_and_missing_parts():
+    """味/性分列后四种组合：俱全、原有性缺味（(鼯)鼠/蜘蛛）、有味缺性、俱无。"""
+    both = Herb(name="大黄", flavor="苦", nature="大寒", flavor_source_state="extracted", alias=[])
+    assert chunk.herb_taste_text(both) == "味苦，性大寒"
+    assert "性味：味苦，性大寒" in chunk.herb_chunk_text(both)
+
+    only_nature = Herb(name="(鼯)鼠", flavor="", nature="微温",
+                       flavor_source_state="marker_empty", alias=[])
+    text = chunk.herb_chunk_text(only_nature)
+    assert "性微温（本经未载味）" in text
+    assert "本经未载性味" not in text          # 有性就不能整条判成未载
+
+    only_flavor = Herb(name="艾叶", flavor="苦", nature="",
+                       flavor_source_state="extracted", alias=[])
+    assert chunk.herb_taste_text(only_flavor) == "味苦"
+
+
 def test_herb_chunk_declares_missing_flavor_instead_of_leaving_it_out():
     """切片是检索证据源：留空等于让 LLM 去补性味，违反 NFR-3。"""
     h = Herb(name="丹砂", flavor="", flavor_source_state="missing",
@@ -113,6 +130,14 @@ def test_indexer_writes_chunks_idempotently_with_stable_keys(db_session, corpus)
         .group_by(ChunkVector.ref_type, ChunkVector.ref_id, ChunkVector.chunk_index)
         .having(func.count() > 1)).all()
     assert dupes == []
+
+    # 新切片集里已不存在的键必须清理（如穴位去重后的旧向量），否则成孤儿被检索命中
+    db_session.add(ChunkVector(ref_type="acupoint", ref_id=999999, chunk_index=0,
+                               content="孤儿切片", embedding=[0.0] * 1024))
+    db_session.flush()
+    third = indexer.reindex_embeddings(db_session, embedder=emb)
+    assert third["pruned"] == 1
+    assert db_session.scalar(select(func.count()).select_from(ChunkVector)) == total
 
 
 def test_bge_m3_is_not_loaded_in_unit_tests():

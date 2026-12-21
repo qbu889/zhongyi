@@ -139,6 +139,7 @@ class Herb(Base):
     name: Mapped[str] = mapped_column(Text, unique=True)      # 本经古名，如 牡桂/茈胡
     alias: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
     flavor: Mapped[str | None] = mapped_column(Text)          # 五味：优先取源表「气味」列，占位时回退产地列【性味】
+    nature: Mapped[str | None] = mapped_column(Text)          # 四气/性（微寒/大热…，保留微/大前缀）；2026-12-22 新增，旧库由 ensure_search_indexes 幂等 ALTER 补列
     flavor_source_state: Mapped[str] = mapped_column(Text, default="missing")
     effects: Mapped[str | None] = mapped_column(Text)
     indications: Mapped[str | None] = mapped_column(Text)
@@ -146,7 +147,7 @@ class Herb(Base):
     taboo: Mapped[str | None] = mapped_column(Text)
     preparation: Mapped[str | None] = mapped_column(Text)
     raw_note: Mapped[str | None] = mapped_column(Text)
-    taste_group: Mapped[str | None] = mapped_column(Text)     # 实测 378/379，「(鼯)鼠」为 NULL
+    taste_group: Mapped[str | None] = mapped_column(Text)     # 主味（气味列首味）；实测 376/379，无味 3 味为 NULL
     organ_group: Mapped[str | None] = mapped_column(Text)
 
 
@@ -156,7 +157,7 @@ class Acupoint(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(Text)
-    meridian: Mapped[str | None] = mapped_column(Text)
+    meridian: Mapped[str | None] = mapped_column(Text)         # 经外奇穴存 ''（非 NULL），见 schema 注释
     role: Mapped[str | None] = mapped_column(Text)            # 五输/原/络/郄/募
     location: Mapped[str | None] = mapped_column(Text)
     actions: Mapped[str | None] = mapped_column(Text)

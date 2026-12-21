@@ -35,6 +35,12 @@
    > **2026-12-22 语料更新（A 方案）**：`distilled/04-神农本草经/中药库.md` 的 `气味` 列已回填性味（378/379 行非 `—`），
    > ETL 改为**气味列优先、旧 `【性味】` 标记回退**。现行实测：**376 味可解析 / 2 味有文无味（(鼯)鼠「微温」、蜘蛛「味缺,性微寒」，flavor_source_state=marker_empty）/ 1 味无来源（蒴翟细叶整列 `—`，missing）**；
    > 本节与下文出现的 283/8/88、96、279 等数字为 2026-10-28 旧语料基线，现行口径以 `backend/app/etl/parse_herbs.py` 模块 docstring 为准。
+   > **2026-12-22 性味全链路（B 方案）**：`herb` 表新增 `nature`（四气：微温/微寒/大寒…，保留微/大前缀；实测 371/379 有值，8 味原书未标性）。
+   > 切片/回答/API/前端统一口径 `herb_taste_text`：味性俱全 `味苦，性大寒`；有性无味（(鼯)鼠/蜘蛛）`性微温（本经未载味）`；俱无（蒴翟细叶）仍为「本经未载性味」。
+   > 无迁移工具 → 幂等 DDL 统一放 `app/db/schema.py::IDEMPOTENT_DDL`（`ALTER TABLE herb ADD COLUMN IF NOT EXISTS nature TEXT`），run_reindex 写入事务内执行并由 load_corpus upsert 回填；
+   > `CHUNKING_VERSION` 升 `chunk-2026.10.2`（herb 切片性味补「性」，379 条切片文本变化，非 force reindex 会因版本号不同自动重建）。
+   > 顺带修：奇穴 `meridian=NULL` 令 `UNIQUE(name, meridian)` 的 `ON CONFLICT` 永不命中 → 二次全量 reindex 曾把 11 个奇穴插成重复行（346→357、切片 1818→1829）；
+   > 现 loaders 写 `''` 并加幂等清理 DDL（删历史重复行 + `UPDATE ... SET meridian=''`），`reindex_embeddings` 增加旧切片清理（`pruned`），回归测试 `test_forced_reindex_twice_does_not_duplicate_acupoints_or_chunks`。
 3. **`用量` 与 `禁忌` 是同列混排**。列内含炮制、海藏引文（库内原文作「海藏曰…」）、用量、禁忌（丹砂那行约 700 字），
    实测拆分层级后的真实覆盖率：**禁忌 284/379、用量 283/379、炮制 29/379**（其余为 `—` 占位符，「(鼯)鼠」整行三列皆 `—` → 占位符不得当内容渲染）→ FR-8 的分节渲染需要拆分规则，
    拆不出的整段进 `raw_note` 原样展示，不做伪结构化。

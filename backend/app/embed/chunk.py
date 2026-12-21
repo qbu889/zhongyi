@@ -2,7 +2,8 @@
 
 两条要紧的规矩：
 - **切片即证据**。写进切片的内容会被当作答案依据引用，所以性味缺失必须显式写「本经未载性味」，
-  不能留空——留空等于邀请模型去补，违反 NFR-3 与「查不到不写」的纪律。
+  不能留空——留空等于邀请模型去补，违反 NFR-3 与「查不到不写」的纪律。有性无味（(鼯)鼠「性微温」）
+  必须把性写出来再标明「未载味」，不能整条判成未载。
 - **`(ref_type, ref_id, chunk_index)` 必须稳定**。`ref_id` 用数据库主键、`chunk_index` 由内容
   分块顺序决定；否则每次 reindex 都会产生新的重复向量行，蓝绿比对与幂等都失去依据。
 """
@@ -44,9 +45,23 @@ class Chunk:
     content: str
 
 
+def herb_taste_text(h: Herb) -> str:
+    """性味展示文案（切片/回答/API 同一口径）：味与性分取，缺哪边就说哪边未载。
+
+    实测 379 味：369 味性俱全 / 7 味有味无性 / 2 味无味有性（(鼯)鼠 微温、蜘蛛 微寒）/ 1 味俱无（蒴翟细叶）。
+    """
+    if h.flavor and h.nature:
+        return f"味{h.flavor}，性{h.nature}"
+    if h.flavor:
+        return f"味{h.flavor}"
+    if h.nature:
+        return f"性{h.nature}（本经未载味）"
+    return FLAVOR_MISSING_TEXT
+
+
 def herb_chunk_text(h: Herb) -> str:
     alias = f"（又作 {'、'.join(h.alias)}）" if h.alias else ""
-    parts = [f"{h.name}{alias}", f"性味：{h.flavor or FLAVOR_MISSING_TEXT}"]
+    parts = [f"{h.name}{alias}", f"性味：{herb_taste_text(h)}"]
     if h.taste_group or h.organ_group:
         parts.append(f"归类：{h.taste_group or '未归'}味入{h.organ_group or '未定'}")
     if h.effects:

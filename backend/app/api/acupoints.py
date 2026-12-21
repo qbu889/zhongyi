@@ -51,7 +51,7 @@ def _symptom_counts(session: Session, ids: list[int]) -> dict[int, int]:
 
 
 def _item(point: Acupoint, symptom_count: int) -> AcupointListItem:
-    return AcupointListItem(id=point.id, name=point.name, meridian=point.meridian,
+    return AcupointListItem(id=point.id, name=point.name, meridian=point.meridian or None,
                             role=point.role or None, location=point.location or None,
                             actions=point.actions or None, symptom_count=symptom_count)
 

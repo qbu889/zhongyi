@@ -11,6 +11,7 @@ from app.db.models import (
     FormulaEvidence,
     FormulaItem,
     FormulaVariantPair,
+    FrameworkChunk,
     Herb,
     PendingFormulaName,
 )
@@ -49,10 +50,14 @@ def test_second_load_is_idempotent(db_session, corpus):
         "component": db_session.scalar(select(func.count()).select_from(FormulaComponent)),
         "pending": db_session.scalar(select(func.count()).select_from(PendingFormulaName)),
         "case": db_session.scalar(select(func.count()).select_from(Case)),
+        "acupoint": db_session.scalar(select(func.count()).select_from(Acupoint)),
+        "acupoint_symptom": db_session.scalar(select(func.count()).select_from(AcupointSymptom)),
+        "framework_chunk": db_session.scalar(select(func.count()).select_from(FrameworkChunk)),
     }
     assert first["herb"] == 379
     assert first["case"] == 30
     assert first["item"] > 2000
+    assert first["acupoint"] == 346          # 11 个奇穴 meridian 存 ''，不得重复插入
 
     _load(db_session, corpus)          # 再来一遍，模拟重复 reindex
     second = {k: db_session.scalar(select(func.count()).select_from(t))
@@ -60,7 +65,9 @@ def test_second_load_is_idempotent(db_session, corpus):
                            ("item", FormulaItem), ("evidence", FormulaEvidence),
                            ("pair", FormulaVariantPair), ("alias", FormulaAlias),
                            ("component", FormulaComponent), ("pending", PendingFormulaName),
-                           ("case", Case)]}
+                           ("case", Case), ("acupoint", Acupoint),
+                           ("acupoint_symptom", AcupointSymptom),
+                           ("framework_chunk", FrameworkChunk)]}
     assert second == first, "重复入库不得改变任何表行数（幂等）"
 
 

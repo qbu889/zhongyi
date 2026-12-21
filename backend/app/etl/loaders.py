@@ -93,7 +93,7 @@ def load_corpus(session: Session, corpus) -> LoadSummary:
 
     # ---- herb ----
     herb_rows = [{
-        "name": h.name, "alias": sorted(h.alias), "flavor": h.flavor,
+        "name": h.name, "alias": sorted(h.alias), "flavor": h.flavor, "nature": h.nature,
         "flavor_source_state": h.flavor_source_state, "effects": h.effects,
         "indications": h.indications, "dosage_note": h.dosage_note, "taboo": h.taboo,
         "preparation": h.preparation, "raw_note": h.raw_note,
@@ -101,9 +101,9 @@ def load_corpus(session: Session, corpus) -> LoadSummary:
     } for h in corpus["herbs"]]
     _insert(session, models.Herb, herb_rows, ["name"],
             lambda ex: {c: getattr(ex, c) for c in
-                        ("alias", "flavor", "flavor_source_state", "effects", "indications",
-                         "dosage_note", "taboo", "preparation", "raw_note", "taste_group",
-                         "organ_group")})
+                        ("alias", "flavor", "nature", "flavor_source_state", "effects",
+                         "indications", "dosage_note", "taboo", "preparation", "raw_note",
+                         "taste_group", "organ_group")})
     herb_id = _key_map(session, models.Herb, ["name"])
     summary.counts["herb"] = len(herb_id)
 
@@ -276,7 +276,9 @@ def load_corpus(session: Session, corpus) -> LoadSummary:
     summary.counts["case"] = len(case_rows)
 
     # ---- acupoint（只收穴位库的 346 行；症状表里的碎片穴名不得伪造穴位）----
-    acupoint_rows = [{"name": p.name, "meridian": p.meridian, "role": "·".join(p.roles),
+    # 奇穴无经名：存 '' 而不是 NULL —— UNIQUE(name, meridian) 里 NULL 互不相等，
+    # ON CONFLICT 永不命中，重复 reindex 会把这 11 个奇穴反复插成重复行。
+    acupoint_rows = [{"name": p.name, "meridian": p.meridian or "", "role": "·".join(p.roles),
                       "location": p.location, "actions": p.actions} for p in corpus["acupoints"]]
     _insert(session, models.Acupoint, acupoint_rows, ["name", "meridian"],
             lambda ex: {"role": ex.role, "location": ex.location, "actions": ex.actions})

@@ -2,6 +2,7 @@
 
 药名两套体系在检索层必须同时可用：`name` 是本经古名（牡桂），`alias` 才是现代名（桂枝）。
 性味为空时 `flavor_state=missing`，由前端显示「本经未载性味」——API 不生成推测文案。
+`flavor`（味）与 `nature`（性：微寒/大热…）分列返回：(鼯)鼠/蜘蛛 无味但有性，`flavor_state` 仍为 missing。
 """
 
 from typing import Literal
@@ -27,6 +28,7 @@ class HerbListItem(BaseModel):
     name: str
     alias: list[str]
     flavor: str | None
+    nature: str | None
     flavor_state: Literal["present", "missing"]
     flavor_source_state: str
     taste_group: str | None
@@ -73,6 +75,7 @@ def _formula_counts(session: Session, herb_ids: list[int]) -> dict[int, int]:
 def _item(herb: Herb, formula_count: int) -> HerbListItem:
     return HerbListItem(
         id=herb.id, name=herb.name, alias=herb.alias or [], flavor=herb.flavor or None,
+        nature=herb.nature or None,
         flavor_state=_flavor_state(herb), flavor_source_state=herb.flavor_source_state,
         taste_group=herb.taste_group, organ_group=herb.organ_group,
         formula_count=formula_count)

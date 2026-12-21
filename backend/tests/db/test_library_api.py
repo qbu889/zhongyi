@@ -68,6 +68,16 @@ def test_herb_missing_flavor_is_explicit_not_invented(indexed):
     assert missing["total"] == 3
     assert {i["name"] for i in missing["items"]} == {"蒴翟细叶", "(鼯)鼠", "蜘蛛"}
     assert all(i["flavor"] is None for i in missing["items"])
+    # 性（nature）独立入库：有文无味的 2 味要把微温/微寒带出来，整列 `—` 的才是 None
+    assert {i["name"]: i["nature"] for i in missing["items"]} == {
+        "蒴翟细叶": None, "(鼯)鼠": "微温", "蜘蛛": "微寒"}
+
+
+def test_herb_detail_exposes_nature(indexed):
+    hid = _id(indexed, "/api/herbs", "name", "大黄")
+    d = indexed.get(f"/api/herbs/{hid}").json()
+    assert d["flavor"] == "苦" and d["nature"] == "大寒"
+    assert d["taste_group"] == "苦" and d["organ_group"] == "心"
 
     present = indexed.get("/api/herbs", params={"flavor_state": "present"}).json()
     assert present["total"] == 376

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
@@ -53,7 +53,7 @@ const formula: FormulaDetail = {
 };
 
 const herb: HerbDetail = {
-  id: 6, name: "牡桂", alias: ["桂枝"], flavor: null, flavor_state: "missing",
+  id: 6, name: "牡桂", alias: ["桂枝"], flavor: null, nature: null, flavor_state: "missing",
   flavor_source_state: "absent", taste_group: null, organ_group: "心",
   formula_count: 1, effects: "发汗", indications: "中风", dosage_note: null,
   taboo: null, preparation: null, raw_note: "本经原注",
@@ -135,6 +135,15 @@ describe("library detail views", () => {
     // §9.2 组成反查的产出端：herb 详情给出 /formulas?herb=<药名>（后端参数名同名）。
     expect(decodeURIComponent(screen.getByRole("link", { name: "查含此药的方" })
       .getAttribute("href") ?? "")).toBe("/formulas?herb=牡桂");
+  });
+
+  it("herb detail shows 味 and 性 separately, and keeps 性 when 味 is missing", () => {
+    render(<HerbDetailView herb={{ ...herb, flavor: "甘", nature: "微寒", flavor_state: "present", taste_group: "甘", organ_group: "脾" }} />);
+    expect(screen.getByTestId("herb-detail")).toHaveTextContent("味甘，性微寒");
+    cleanup();
+    render(<HerbDetailView herb={{ ...herb, name: "(鼯)鼠", flavor: null, nature: "微温" }} />);
+    expect(screen.getByTestId("herb-detail")).toHaveTextContent("性微温（本经未载味）");
+    expect(screen.queryByText("本经未载性味")).not.toBeInTheDocument();
   });
 
   it("acupoint detail lists the recorded symptoms", () => {

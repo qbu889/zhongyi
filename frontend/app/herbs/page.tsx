@@ -6,6 +6,7 @@ import { ResultRow } from "@/components/library/ResultRow";
 import { serverGet } from "@/lib/api";
 import { PAGE_SIZE } from "@/lib/constants";
 import { buildQuery, pageFrom, paramsFrom, readList } from "@/lib/filters";
+import { herbTasteText } from "@/lib/format";
 import type { HerbListResponse } from "@/lib/types";
 
 const FILTERS = [
@@ -73,7 +74,7 @@ export default async function HerbsPage({
               )}
             </>
           )}
-          meta={`性味：${item.flavor_state === "missing" ? "本经未载" : item.flavor} · 含方 ${item.formula_count}`} />
+          meta={`性味：${herbTasteText(item)} · 含方 ${item.formula_count}`} />
       ))}
     </LibraryShell>
   );
