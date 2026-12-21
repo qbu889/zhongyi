@@ -31,7 +31,8 @@ def test_report_exposes_all_seven_lists(db_session):
     assert report.dose_state_distribution == {"exact": 1795, "approx": 119, "count_only": 123,
                                              "absent": 219, "unknown_unit": 26}
     assert sum(report.dose_state_distribution.values()) == report.counters["item_total"]
-    assert report.counters["herb_without_taste"] == 1        # 「(鼯)鼠」
+    # 2026-12-22 归类表按气味列首味重算：可归类 376，未归 3 = 无味 3 味
+    assert report.counters["herb_without_taste"] == 3        # (鼯)鼠 / 蜘蛛 / 蒴翟细叶
     # 2026-12-22 气味列回填后：379 - 376 = 3（蒴翟细叶 / (鼯)鼠 / 蜘蛛）
     assert report.counters["herb_without_flavor"] == 3
     # ⑦

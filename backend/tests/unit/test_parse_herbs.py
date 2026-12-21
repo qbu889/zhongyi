@@ -174,14 +174,18 @@ def test_placeholder_dash_is_not_treated_as_content():
 
 
 def test_real_taste_group_missing_is_the_known_one_gap(real_records):
-    # PRD 现状问题 5：归类表 378 vs 中药库 379，差的这味实测是「(鼯)鼠」
+    # 2026-12-22 起归类表按「气味」列首味重算：可归类 376/379，未归 3 味 = 无味的 (鼯)鼠、蜘蛛、蒴翟细叶
     from app.config import settings
     tg = parse_herbs.parse_taste_groups(
         (settings.distilled_dir / "04-神农本草经" / "药物按味归类.md").read_text(encoding="utf-8")
     )
     merged = parse_herbs.merge(real_records, tg)
     unclassified = [r.name for r in merged if r.taste_group is None]
-    assert unclassified == ["(鼯)鼠"]
+    assert unclassified == ["(鼯)鼠", "蜘蛛", "蒴翟细叶"]
+    # 归类表主味必须与气味列首味一致（防再出现原文窗口误抓，如 大黄→甘）
+    by_name = {r.name: r for r in merged}
+    assert all((r.flavor[:1] or None) == r.taste_group for r in merged)
+    assert by_name["大黄"].taste_group == "苦" and by_name["大黄"].organ_group == "心"
 
 
 def test_real_alias_header_yields_ten_not_eleven():

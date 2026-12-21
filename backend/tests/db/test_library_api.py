@@ -74,20 +74,23 @@ def test_herb_missing_flavor_is_explicit_not_invented(indexed):
 
 
 def test_herb_taste_and_organ_filters(indexed):
+    # 2026-12-22 归类表按气味列首味重算：酸13/苦126/甘102/辛100/咸35 = 376
     sour = indexed.get("/api/herbs", params={"taste_group": "酸", "limit": 100}).json()
-    assert sour["total"] == 17
+    assert sour["total"] == 13
     assert {i["taste_group"] for i in sour["items"]} == {"酸"}
 
     heart = indexed.get("/api/herbs", params={"organ_group": "心", "limit": 100}).json()
-    assert heart["total"] == 142
+    assert heart["total"] == 126
 
 
 def test_herb_unclassified_taste_and_organ_stay_reachable(indexed):
-    """FR-8：未归类味/脏不能在浏览里消失；`未归` 筛 NULL（实测各 1 味，(鼯)鼠）。"""
+    """FR-8：未归类味/脏不能在浏览里消失；`未归` 筛 NULL（2026-12-22 实测 3 味：无味药）。"""
     taste = indexed.get("/api/herbs", params={"taste_group": "未归"}).json()
-    assert taste["total"] == 1 and taste["items"][0]["name"] == "(鼯)鼠"
+    assert taste["total"] == 3
+    assert {i["name"] for i in taste["items"]} == {"(鼯)鼠", "蜘蛛", "蒴翟细叶"}
     organ = indexed.get("/api/herbs", params={"organ_group": "未归"}).json()
-    assert organ["total"] == 1 and organ["items"][0]["name"] == "(鼯)鼠"
+    assert organ["total"] == 3
+    assert {i["name"] for i in organ["items"]} == {"(鼯)鼠", "蜘蛛", "蒴翟细叶"}
 
 
 def test_herb_detail_has_full_fields_and_formulas(indexed):
