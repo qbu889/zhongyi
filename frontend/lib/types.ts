@@ -182,6 +182,8 @@ export interface HerbListItem {
   alias: string[];
   flavor: string | null;
   nature: string | null;
+  /** 气味列里出现的全部五味（含兼味，主味在前、按气味列原序）；taste_group 仍是主味 */
+  tastes: string[];
   flavor_state: "present" | "missing";
   flavor_source_state: string;
   taste_group: string | null;

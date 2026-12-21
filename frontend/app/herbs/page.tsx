@@ -11,9 +11,9 @@ import type { HerbListResponse } from "@/lib/types";
 
 const FILTERS = [
   { kind: "suggest", key: "q", label: "检索", kinds: ["herb"] },
-  { kind: "multi", key: "taste_group", label: "五味",
+  { kind: "multi", key: "taste_group", label: "五味（含兼味）",
     options: ["酸", "苦", "甘", "辛", "咸", "未归"] },
-  { kind: "single", key: "organ_group", label: "五脏归经",
+  { kind: "single", key: "organ_group", label: "五脏归经（含兼味）",
     options: ["肝", "心", "脾", "肺", "肾", "未归"].map((value) => ({ value, label: value })) },
   { kind: "single", key: "flavor_state", label: "性味状态",
     options: [
@@ -60,12 +60,12 @@ export default async function HerbsPage({
         <ResultRow key={item.id} href={`/herbs/${item.id}`} title={item.name}
           badges={(
             <>
-              {item.taste_group && (
-                <Link href={`/herbs?taste_group=${encodeURIComponent(item.taste_group)}`}
+              {item.tastes.map((t) => (
+                <Link key={t} href={`/herbs?taste_group=${encodeURIComponent(t)}`}
                   className="rounded bg-cinnabar/10 px-1 text-xs text-cinnabar">
-                  {item.taste_group}味
+                  {t}味
                 </Link>
-              )}
+              ))}
               {item.organ_group && (
                 <Link href={`/herbs?organ_group=${encodeURIComponent(item.organ_group)}`}
                   className="rounded bg-line px-1 text-xs text-ink/70">

@@ -9,12 +9,12 @@ export function HerbCard({ herb }: { herb: HerbDetail }) {
       <h4 className="font-serif text-base font-semibold">{herb.name}</h4>
       <p className="mt-1">
         性味：{herbTasteText(herb)}
-        {herb.taste_group && (
-          <Link className="ml-2 text-cinnabar underline"
-            href={`/herbs?taste_group=${encodeURIComponent(herb.taste_group)}`}>
-            {herb.taste_group}味
+        {herb.tastes.map((t) => (
+          <Link key={t} className="ml-2 text-cinnabar underline"
+            href={`/herbs?taste_group=${encodeURIComponent(t)}`}>
+            {t}味
           </Link>
-        )}
+        ))}
         {herb.organ_group && (
           <Link className="ml-2 text-cinnabar underline"
             href={`/herbs?organ_group=${encodeURIComponent(herb.organ_group)}`}>

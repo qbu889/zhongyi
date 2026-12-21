@@ -13,12 +13,12 @@ export function HerbDetailView({ herb }: { herb: HerbDetail }) {
         <dt className="text-ink/70">性味</dt>
         <dd>
           {herbTasteText(herb)}
-          {herb.taste_group && (
-            <Link className="ml-2 text-cinnabar underline"
-              href={`/herbs?taste_group=${encodeURIComponent(herb.taste_group)}`}>
-              {herb.taste_group}味
+          {herb.tastes.map((t) => (
+            <Link key={t} className="ml-2 text-cinnabar underline"
+              href={`/herbs?taste_group=${encodeURIComponent(t)}`}>
+              {t}味
             </Link>
-          )}
+          ))}
           {herb.organ_group && (
             <Link className="ml-2 text-cinnabar underline"
               href={`/herbs?organ_group=${encodeURIComponent(herb.organ_group)}`}>

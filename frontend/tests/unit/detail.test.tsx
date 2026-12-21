@@ -53,7 +53,7 @@ const formula: FormulaDetail = {
 };
 
 const herb: HerbDetail = {
-  id: 6, name: "牡桂", alias: ["桂枝"], flavor: null, nature: null, flavor_state: "missing",
+  id: 6, name: "牡桂", alias: ["桂枝"], flavor: null, nature: null, tastes: [], flavor_state: "missing",
   flavor_source_state: "absent", taste_group: null, organ_group: "心",
   formula_count: 1, effects: "发汗", indications: "中风", dosage_note: null,
   taboo: null, preparation: null, raw_note: "本经原注",
@@ -138,8 +138,11 @@ describe("library detail views", () => {
   });
 
   it("herb detail shows 味 and 性 separately, and keeps 性 when 味 is missing", () => {
-    render(<HerbDetailView herb={{ ...herb, flavor: "甘", nature: "微寒", flavor_state: "present", taste_group: "甘", organ_group: "脾" }} />);
-    expect(screen.getByTestId("herb-detail")).toHaveTextContent("味甘，性微寒");
+    render(<HerbDetailView herb={{ ...herb, flavor: "甘苦", nature: "微寒", tastes: ["甘", "苦"], flavor_state: "present", taste_group: "甘", organ_group: "脾" }} />);
+    expect(screen.getByTestId("herb-detail")).toHaveTextContent("味甘苦，性微寒");
+    // 兼味药：甘、苦 两个筛选口都要在
+    expect(screen.getByRole("link", { name: "甘味" })).toHaveAttribute("href", "/herbs?taste_group=%E7%94%98");
+    expect(screen.getByRole("link", { name: "苦味" })).toHaveAttribute("href", "/herbs?taste_group=%E8%8B%A6");
     cleanup();
     render(<HerbDetailView herb={{ ...herb, name: "(鼯)鼠", flavor: null, nature: "微温" }} />);
     expect(screen.getByTestId("herb-detail")).toHaveTextContent("性微温（本经未载味）");

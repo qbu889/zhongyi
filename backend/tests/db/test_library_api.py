@@ -84,13 +84,25 @@ def test_herb_detail_exposes_nature(indexed):
 
 
 def test_herb_taste_and_organ_filters(indexed):
-    # 2026-12-22 归类表按气味列首味重算：酸13/苦126/甘102/辛100/咸35 = 376
+    # 五味按气味列「包含」筛选（含兼味）：实测 酸21/苦155/甘119/辛124/咸50（88 味为兼味药）
+    # 主味归类仍是 酸13/苦126/甘102/辛100/咸35 = 376（taste_group 字段不变）
     sour = indexed.get("/api/herbs", params={"taste_group": "酸", "limit": 100}).json()
-    assert sour["total"] == 13
-    assert {i["taste_group"] for i in sour["items"]} == {"酸"}
+    assert sour["total"] == 21
+    assert all("酸" in i["tastes"] for i in sour["items"])
 
     heart = indexed.get("/api/herbs", params={"organ_group": "心", "limit": 100}).json()
-    assert heart["total"] == 126
+    assert heart["total"] == 155           # 心→苦，与「苦」筛选同源
+    assert all("苦" in i["tastes"] for i in heart["items"])
+
+    # 兼味：人参 甘苦，主味甘（taste_group=甘），按「苦」/心经 也要筛得到
+    ginseng = indexed.get("/api/herbs", params={"q": "人参"}).json()["items"]
+    g = next(i for i in ginseng if i["name"] == "人参")
+    assert g["taste_group"] == "甘" and g["tastes"] == ["甘", "苦"]
+    hit = indexed.get("/api/herbs", params={"taste_group": "苦", "q": "人参"}).json()
+    assert "人参" in {i["name"] for i in hit["items"]}
+
+    # 非五味白名单值不得穿透成通配符匹配
+    assert indexed.get("/api/herbs", params={"taste_group": "%"}).json()["total"] == 0
 
 
 def test_herb_unclassified_taste_and_organ_stay_reachable(indexed):
@@ -211,7 +223,9 @@ def test_herb_taste_group_accepts_multiple_values(indexed):
     sweet = indexed.get("/api/herbs", params={"taste_group": "甘", "limit": 100}).json()
     both = indexed.get("/api/herbs", params=[
         ("taste_group", "酸"), ("taste_group", "甘"), ("limit", 100)]).json()
-    assert both["total"] == sour["total"] + sweet["total"]
+    # 含兼味后两组有交集（空青/肉松容/蓬蘽/白颈蚯蚓 甘酸）：并集 136 = 21 + 119 - 4
+    assert both["total"] == 136
+    assert both["total"] == sour["total"] + sweet["total"] - 4
 
 
 def test_herb_empty_taste_group_means_no_filter(indexed):
