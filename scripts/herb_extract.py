@@ -14,7 +14,7 @@ def norm(s):
 # 关键:真药注用 U+2014(——),而章节头"八、六淫主治──…"用 U+2500(──),据此区分,避免把概念章节当成药。
 HEADING=re.compile(r'^\s*(?:\d+|[一二三四五六七八九十百千〇零两○Ｏ]+)[、.．]\s*《?([（(]?[一-鿿][）)]?[一-鿿]{0,4})(?=\s|$|（|\(|—|[。．.])')
 # field markers "【气味】value up to next 【" ; value may span lines (multi-line 主治)
-FMARK=re.compile(r'【(本经原文|气味|主治|产地|用量|禁忌|药征|别录|甄藏|权|隐娘|志|孟诜|居敬)】', re.S)
+FMARK=re.compile(r'【(本经原文|性味|气味|主治|产地|用量|禁忌|药征|别录|甄藏|权|隐娘|志|孟诜|居敬)】', re.S)
 
 # OCR异体/别名 → 规范名:不同版本对同一味药用字不同,若不去重会各占一行。
 # (最子=栀子、马儀=马刀,内容逐字相同,见《神农本草经》第208/335条 vs 规范条目)
@@ -52,9 +52,20 @@ def parse(path):
 
 # rebuild FIELD_RE to capture value lazily until next field marker (like FMARK) or end of entry
 def build_field_re():
-    keys='本经原文|气味|主治|产地|用量|禁忌|药征|别录|甄藏|权|隐娘|志|孟诜|居敬'
+    keys='本经原文|性味|气味|主治|产地|用量|禁忌|药征|别录|甄藏|权|隐娘|志|孟诜|居敬'
     return re.compile(r'【(%s)】(.*?)(?=FMARK_PLACEHOLDER|\Z)' % keys, re.S).pattern
-FIELD_RE=re.compile(build_field_re().replace('FMARK_PLACEHOLDER', r'【(本经原文|气味|主治|产地|用量|禁忌|药征|别录|甄藏|权|隐娘|志|孟诜|居敬)】'))
+FIELD_RE=re.compile(build_field_re().replace('FMARK_PLACEHOLDER', r'【(本经原文|性味|气味|主治|产地|用量|禁忌|药征|别录|甄藏|权|隐娘|志|孟诜|居敬)】'))
+
+def xiwei(f):
+    """性味字段: 优先用【性味】;缺失时从【本经原文】开头「味X…」剥出。"""
+    v=f.get("性味") or f.get("气味")
+    if v: return v
+    raw=f.get("本经原文") or ""
+    i=raw.find("主")
+    seg=raw[:i] if 0<i<=30 else raw[:16]
+    seg=re.sub(r'^(性味|味)','',seg.strip())
+    seg=seg.strip(' ,，、。；;')
+    return seg or ""
 
 def render_all(files):
     merged={}; order=[]; skip={'五味','五色','六气','脏气法时','序'}
@@ -79,7 +90,7 @@ def render_all(files):
         def clean(v): return re.sub(r'\s+',' ',(v or '—')).strip()
         dose=clean(f.get("用量","")); contra=clean(f.get("禁忌",""))
         note=("·禁忌:"+contra) if (dose and contra) else contra
-        print('| %d | %s | %s | %s | %s | %s·用量:%s |' % (i,n,clean(f.get("气味","—")),clean(f.get("主治",f.get("本经原文","—"))),clean(f.get("产地","—")),note,dose))
+        print('| %d | %s | %s | %s | %s | %s·用量:%s |' % (i,n,clean(xiwei(f) or "—"),clean(f.get("主治",f.get("本经原文","—"))),clean(f.get("产地","—")),note,dose))
 
 if __name__=='__main__':
     render_all(sys.argv[1:])
