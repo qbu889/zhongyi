@@ -1,10 +1,13 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
 
 import { RefusalCard } from "@/components/chat/RefusalCard";
 import { IntakeCard } from "@/components/intake/IntakeCard";
 import type { Answer } from "@/lib/types";
+
+import { server } from "../msw/server";
 
 const refusal: Answer = {
   intent: "B",
@@ -25,17 +28,43 @@ const refusal: Answer = {
 };
 
 describe("RefusalCard", () => {
-  it("shows candidates and a disabled originals button without prose", () => {
+  it("shows candidates and an enabled raw-text fallback button without prose", () => {
     render(<RefusalCard answer={refusal} question="量子针灸能治癌症吗" onAsk={vi.fn()} />);
     expect(screen.getByTestId("refusal-card"))
       .toHaveTextContent("本地库未收录「量子针灸能治癌症吗」");
     expect(screen.getByTestId("refusal-card")).toHaveTextContent("0.281");
     expect(screen.queryByTestId("answer-body")).not.toBeInTheDocument();
     const originals = screen.getByRole("button", { name: "在原文 text/ 搜一下" });
-    expect(originals).toBeDisabled();
-    expect(originals).toHaveAttribute("title", "原文检索 FR-14 将在 M5 开放");
+    expect(originals).toBeEnabled();
     // M6 Task 6：该轮 followup 为空（实体类拒答），补充问诊入口不出现。
     expect(screen.queryByTestId("intake-entry")).not.toBeInTheDocument();
+  });
+
+  it("FR-14: opens raw-text drawer with unverified note and hits, without answering in chat", async () => {
+    server.use(
+      http.get("/api/raw/search", () => HttpResponse.json({
+        query: "量子针灸能治癌症吗", total: 1, files_scanned: 18,
+        matches: [{ doc: "某原文.txt", line_no: 42, snippet: "量子针灸……原文线索" }],
+        note: "原文线索，未经蒸馏校验",
+      })),
+    );
+    render(<RefusalCard answer={refusal} question="量子针灸能治癌症吗" onAsk={vi.fn()} />);
+    await userEvent.click(screen.getByRole("button", { name: "在原文 text/ 搜一下" }));
+    const drawer = await screen.findByTestId("raw-drawer");
+    expect(drawer).toHaveTextContent("原文线索，未经蒸馏校验");
+    expect(await screen.findByTestId("raw-hit")).toHaveTextContent("某原文.txt 第 42 行");
+    expect(drawer).toHaveTextContent("量子针灸……原文线索");
+    // 原文线索只进抽屉，不得变成对话正文
+    expect(screen.queryByTestId("answer-body")).not.toBeInTheDocument();
+    expect(screen.getByTestId("refusal-card")).not.toHaveTextContent("原文线索，未经蒸馏校验");
+  });
+
+  it("FR-14: reports failure inside the drawer instead of crashing", async () => {
+    server.use(http.get("/api/raw/search", () => HttpResponse.json(
+      { detail: { code: "x", message: "boom" } }, { status: 500 })));
+    render(<RefusalCard answer={refusal} question="量子针灸能治癌症吗" onAsk={vi.fn()} />);
+    await userEvent.click(screen.getByRole("button", { name: "在原文 text/ 搜一下" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("原文检索失败"));
   });
 
   it("sends the candidate title when a chip is clicked", async () => {

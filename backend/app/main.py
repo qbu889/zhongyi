@@ -28,6 +28,7 @@ def create_app() -> FastAPI:
     from app.api import evidence as evidence_api
     from app.api import formulas as formulas_api
     from app.api import herbs as herbs_api
+    from app.api import raw_search as raw_search_api
     from app.api import search as search_api
     from app.api import tools as tools_api
 
@@ -39,6 +40,7 @@ def create_app() -> FastAPI:
     app.include_router(chat_api.router)
     app.include_router(evidence_api.router)
     app.include_router(tools_api.router)
+    app.include_router(raw_search_api.router)     # FR-14 原文兜底检索（只进抽屉，不进生成）
     # §10 E2 落地：管理端拆到 app/api/admin.py，public_router 管登录与探针，
     # router 整体受 require_admin 登录门保护（M5-A Task 2）。
     app.include_router(admin_api.public_router)

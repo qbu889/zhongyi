@@ -2,6 +2,7 @@ import type {
   ChatHistory,
   ChatResponse,
   EvidenceRef,
+  RawSearchResponse,
   SearchResponse,
   SessionListResponse,
 } from "./types";
@@ -70,6 +71,11 @@ export async function getEvidence(refType: string, refId: number): Promise<Evide
 export async function search(query: string, kinds: string[] = [], top = 8): Promise<SearchResponse> {
   // 后端 SearchRequest 的字段是单数 `kind`
   return apiPost("/api/search", { query, kind: kinds.length ? kinds : null, top });
+}
+
+/** FR-14 原文兜底检索（text/*.txt）；结果只进抽屉，不进对话正文。 */
+export async function searchRawText(query: string, limit = 10): Promise<RawSearchResponse> {
+  return apiGet(`/api/raw/search?q=${encodeURIComponent(query)}&limit=${limit}`);
 }
 
 export async function createChat(payload: {

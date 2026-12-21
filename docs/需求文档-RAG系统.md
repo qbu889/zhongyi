@@ -141,7 +141,7 @@
 
 - **FR-12 重建索引**：一键 ETL→切片→embedding→入库 全流程（`distilled/` 更新后执行）；显示增量 diff（新增/删除的方、药、穴数）。
 - **FR-13 数据质量报告**：复用 formula_verify / skills_validate 逻辑，七张清单——① 药材差异（实测 47 方）；② 剂量偏差>50%（实测 65 方 / 245 项）；③ 解析失败的表格行；④ **注记被误抽为药味**（实测「瓜蒂散是吐剂」「表症」「冷水」这类行，见现状问题 4）。Task 10 补充：噪声队列语义为「解析失败待人工」，**不得当作可丢弃**——`硝石熬黄`/`炙甲片五钱` 即是被误判为噪声、却各藏一味真药的真实例子；⑤ **`formula_item.herb_id` 悬空**（Task 12/15 整库入库实测 **449 行 / 212 词**，即 FR-7 反查与 FR-8 浏览的失真面。**Task 10 实测**：两源 2663 处药味引用，归一率 **77.6%**（resolved 2067 = exact 1535 + alias 335 + synonym 146 + 去炮制 51），**unresolved_herb 553 次 / 去重 254 词**（生姜 129、芒硝 19、牡丹皮 16、黄芪 14、党参 13…多为本经未收的后世常用名），**noise 43 次 / 20 词**）；⑥ **换算状态分布**（五态各多少味，含 1 味未归五味、96 味无性味值（88 无标记 + 8 标记空））；⑦ **待确认方名候选队列**（§5.6 D7：抽不出方名、一行多方、`方` 尾分裂、低置信拆分，按 `status=candidate` 列出并给出建议母方；D11 还须列出**合方成分未命中 spine** 者，附药味集重合建议如 `理中汤→人参汤`）。①–⑦ 全部可按源文件路径下钻，作为 M1 的解析覆盖率门禁输出。
-- **FR-14 原文兜底查询**：对 `text/*.txt` 的 grep 式检索接口（仅供溯源展示，不直接进生成，维持"distilled 优先"纪律）。
+- **FR-14 原文兜底查询（已实现）**：`GET /api/raw/search?q=...&limit=...` 对 `text/*.txt` 18 个文件做逐行多词包含检索（不做正则），返回 `{query,total,files_scanned,matches:[{doc,line_no,snippet}],note:"原文线索，未经蒸馏校验"}`；前端拒答卡「在原文 text/ 搜一下」按钮启用，结果只在 Radix Dialog 抽屉里展示，不进对话正文（维持"distilled 优先"纪律）。**边界**：q 限 2–50 字，limit 1–30（默认 10）；纯子串匹配，无法分词/模糊。
 - **FR-15 问答日志**：记录 query、意图分类结果、检索命中、是否触发拒答，用于迭代检索阈值与语料补缺。
 
 ---
@@ -222,6 +222,7 @@ answer_log(id, query, intent_class /*A-F*/, evidence_refs jsonb, refused bool, c
 | `GET /api/evidence/{ref}` | 证据原文回溯（回答中引用角标点击） |
 | `POST /api/tools/dose-convert` | 封装 dose_convert.py，返回 `{g, dose_state, trace}`。**以下为脚本实测输出**（1斤=8两=120g，故 半斤=60g 而非 180g）：`半夏 半斤` → `{g:60, state:"exact", trace:"0.5斤×120g=60.0g"}`；`桂枝 三两` → `{g:45, state:"exact"}`；`泽泻 二升` → `{g:100, state:"approx", trace:"2×~50g"}`；`附子 一枚` → `{g:15, state:"approx", trace:"枚参考值"}`；`大枣 十二枚` → `{g:null, state:"count_only", trace:"按物而异，保留数量"}`；`甘草 二分` → `{g:null, state:"absent", trace:"分=比例，非绝对剂量"}`。换算依据的唯一来源是 `scripts/dose_convert.py`，接口与前端**不得自算**（附录 B 是逐单位实测表） |
 | `POST /api/admin/reindex` / `GET /api/admin/quality-report` | 管理端 |
+| `GET /api/raw/search` | FR-14 原文兜底：q（2–50 字）、limit（1–30，默认 10）；扫描 `text/*.txt`，返回 `{query,total,files_scanned,matches,note}`；仅供溯源，不参与生成 |
 
 ### 5.5 前端页面（概览）
 
@@ -401,7 +402,7 @@ formula_variant_pair(formula_id, variant_a, variant_b, pairing_method /*declared
 
 - 文案固定："本地库未收录「××」"，附检索过程摘要（查了哪些库、最高分多少）——让用户理解"查不到"是纪律不是故障。
 - 下方给**最近候选 chips**（如问"桂枝麻黄各半汤"时给出"桂枝汤 / 麻黄汤 / 大青龙汤"），点击即以其重新提问。
-- 提供兜底按钮「在原文(text/)搜一下」→ 触发 FR-14，结果只在抽屉里以"原文线索，未经蒸馏校验"样式展示，不进对话正文。
+- 提供兜底按钮「在原文(text/)搜一下」→ 触发 FR-14，结果只在抽屉里以"原文线索，未经蒸馏校验"样式展示，不进对话正文。（**已实现**：按钮启用 → `GET /api/raw/search` → 抽屉 `raw-drawer` 展示命中行 `doc 第 line_no 行` + snippet；空结果显示「原文里也没有找到相关线索。」；失败显示「原文检索失败，请重试」；关闭按钮 aria-label「关闭原文抽屉」。）
 
 **6.2.5 会话与反馈**：
 
@@ -467,7 +468,7 @@ formula_variant_pair(formula_id, variant_a, variant_b, pairing_method /*declared
 ### 6.7 交互验收清单（M4 验收用）
 
 - [x] 提问"咳嗽气喘痰白不能平躺"：可见状态机全程流转，回答带角标，点开抽屉可见医案问11原文高亮。（**高亮按 §7.4 边界执行**：后端 `app/rag/builders.py` 只为 evidence 类 citation 写 `snippet`，医案（case）citation 的 `snippet` 实测为空串，`GET /api/evidence/case:11` 的原文里找不到可高亮的片段 → 按「找不到则不高亮」，问11 抽屉 **0 个 `mark`、原文完整可读**；高亮的**命中分支**在同一条链路的方剂出处抽屉上实测为 1 个 `mark`（桂枝汤·太阳病原文）。两端都由 `frontend/e2e/chat.spec.ts` 锁定，单测另有 `tests/unit/evidence.test.tsx` 覆盖。）
-- [x] 提问库内不存在的方名：出现拒答卡 + 候选 chips + 原文兜底按钮，无自由发挥内容。（「乳腺癌靶向药有哪些」→ `status=refused`、兜底按钮 disabled、正文区无 `answer-body`。候选 chips 在 e2e 里与**这一轮后端落库的 `answer.candidates` 逐条对齐**：从会话 URL 回读 `GET /api/chat/{id}`，断言启用态按钮数 == 候选数、每个 chip 的标题与候选 `title` 一字不差（实测 3 条，均为检索命中的 framework/case 条目——**不是方名/药名**），点首个 chip 会以该标题发出新一轮并得到 `answered` 正文。证据在 `frontend/e2e/chat.spec.ts` 的拒答用例；组件级另有 `tests/unit/refusal-intake.test.tsx`。）
+- [x] 提问库内不存在的方名：出现拒答卡 + 候选 chips + 原文兜底按钮，无自由发挥内容。（「乳腺癌靶向药有哪些」→ `status=refused`、正文区无 `answer-body`；FR-14 原文兜底按钮**启用**，点击后抽屉显示 `raw-note`「原文线索，未经蒸馏校验」与命中统计 `共命中 N 行`，关闭后仍无 `answer-body`。候选 chips 在 e2e 里与**这一轮后端落库的 `answer.candidates` 逐条对齐**：从会话 URL 回读 `GET /api/chat/{id}`，断言启用态按钮数 == 候选数、每个 chip 的标题与候选 `title` 一字不差（实测 3 条，均为检索命中的 framework/case 条目——**不是方名/药名**），点首个 chip 会以该标题发出新一轮并得到 `answered` 正文。证据在 `frontend/e2e/chat.spec.ts` 的拒答用例；组件级另有 `tests/unit/refusal-intake.test.tsx`。）
 - [x] 方剂卡默认显示克、切换古制后留痕括号可见，与详情页数值一致（NFR-4）。（卡片首个克数格文本与 `/formulas/:id` 首个克数格 `toHaveText` 相等；切古制后克数列整列消失、古制列出「十二枚(劈)」留痕。）
 - [x] 提问「柴胡」（库内古名 `茈胡`）与提问「牡桂」（现代名 `桂枝`）都命中同一条中药记录，且走的是精确匹配而非语义召回（现状问题 1）。（`frontend/e2e/library.spec.ts` 对两条查询分别断言 `POST /api/search` 的首条中药命中 `match` **必须为 `exact`**（已收紧，不再放宽到 `literal`），并钉死记录身份：柴胡→herb#30 `茈胡`、牡桂→herb#90 `牡桂`（别名 `桂枝`）。实测该 exact 命中就是 `hits[0]`，其后 4 条均为 `vector`，即精确项排在语义召回之前。）
 - [x] 打开「桂枝汤」详情：变体列表中**不得出现桂枝加葛根汤 / 桂枝加厚朴杏仁汤**（方#61/72/73/74），这三方各自是独立 `formula` 且带指回桂枝汤的 alias（§5.6 D6）；搜「乌梅丸」只能看到一条方，其古制与克数变体归到同一身份（`方` 尾分裂已修）。（断言口径按原文限定在「剂量变体」区：该区不含二者；二者作为独立方出现在「加减方谱系」的子方链接里，这正是 D6 要求的呈现方式。`/api/formulas?q=乌梅丸` 整名命中仅 1 条（id 6，`方` 尾分裂已修），其变体同时含 `dose_basis=ancient` 与 `gram`；id 411 `整个乌梅丸的汤` 是另一个 canonical_name，不计入。）
@@ -482,7 +483,7 @@ formula_variant_pair(formula_id, variant_a, variant_b, pairing_method /*declared
 > **运行前提（数据库）**：Postgres 角色或 URL 与本机不同的机器，在 `npx playwright test` 之前要先导出 `E2E_DATABASE_URL`（只想换库名则用 `E2E_DB_NAME`）——`backend/scripts/start_e2e.sh` 的默认值是 `postgresql+psycopg://linziwang@localhost:5432/zhongyi_e2e`，并且认 `E2E_PORT`。脚本只重建 `zhongyi_e2e`，绝不指向 `zhongyi_probe`/`zhongyi_scratch`/`zhongyi_test`/生产库。
 > **运行前提（服务复用）**：`reuseExistingServer` 在非 CI 下是开启的，所以起验收前先确认 3000/8001 上没有陈旧进程（`lsof -nP -iTCP:3000 -sTCP:LISTEN`、`:8001` 都应为空）——一台残留的 `next dev` 会让 `BACKEND_ORIGIN` 回落到默认值，也就是本机那个占用 8000 的无关应用；不确定就用 `CI=1 npx playwright test` 强制新起两套服务（顺带重建库）。
 > 浏览器路径：本机无 Playwright 浏览器缓存，用 `PW_BROWSER_CHANNEL=chrome` 走系统 Chrome，**未**下载 Playwright 自带浏览器；若用 `npx playwright test`（不带该环境变量）需先 `npx playwright install chromium`。axe 扫描 11 个页面状态，wcag2a/2aa 的 serious/critical 违规为 0。本轮 e2e 另暴露并修掉一个真实前端缺陷：`RetrievalProgress` 的证据列表用 `ref_type:ref_id` 作 React key，而一轮里同一 ref 可有多条 citation（医案链 + 检索命中的 问11），浏览器控制台报重复 key——已改为带出现序号的唯一 key（内容不变）。
-> **断言强度复核（同轮修订）**：为让每个 `[x]` 都对得上真跑过的断言——① 提问提交改走 `composer` 的 `Enter` 分支、问诊卡提交改走 `focus()`+`Space`+`Enter`（真正的键盘路径；`send.click()` 仍保留在 a11y 用例里覆盖按钮）；② 拒答候选 chips 与后端这一轮落库的 `answer.candidates` 逐条对齐并实测点击其一发起新一轮；③ 一物瓜蒂汤补齐**详情页**（`/formulas/1`）的表头提示与 `dose-cell` 断言；④ 柴胡/牡桂 收紧为 `match==="exact"` + 固定 `ref_id`（herb#30 / herb#90），不再接受 `literal`；⑤ `general_note` 的单测补 `border-dashed` 类断言；⑥ 剂量变体的表格计数限定作用域；⑦ `trace` 由 `on-first-retry`（无 retries，等于死配置）改为 `retain-on-failure`；⑧ 五苓散「经典配方克数本三行全 exact」的旧表述订正为「两个克数本变体各 5 行全 exact」。**仍未证明的**：17 字段问诊表的 Tab 遍历顺序（§8.6）只在 axe 规则 + 人工复核层面覆盖，e2e 没跑；`general_note` 的真实数据、FR-14 原文兜底、管理端鉴权仍留 M5。
+> **断言强度复核（同轮修订）**：为让每个 `[x]` 都对得上真跑过的断言——① 提问提交改走 `composer` 的 `Enter` 分支、问诊卡提交改走 `focus()`+`Space`+`Enter`（真正的键盘路径；`send.click()` 仍保留在 a11y 用例里覆盖按钮）；② 拒答候选 chips 与后端这一轮落库的 `answer.candidates` 逐条对齐并实测点击其一发起新一轮；③ 一物瓜蒂汤补齐**详情页**（`/formulas/1`）的表头提示与 `dose-cell` 断言；④ 柴胡/牡桂 收紧为 `match==="exact"` + 固定 `ref_id`（herb#30 / herb#90），不再接受 `literal`；⑤ `general_note` 的单测补 `border-dashed` 类断言；⑥ 剂量变体的表格计数限定作用域；⑦ `trace` 由 `on-first-retry`（无 retries，等于死配置）改为 `retain-on-failure`；⑧ 五苓散「经典配方克数本三行全 exact」的旧表述订正为「两个克数本变体各 5 行全 exact」。**仍未证明的**：17 字段问诊表的 Tab 遍历顺序（§8.6）只在 axe 规则 + 人工复核层面覆盖，e2e 没跑；`general_note` 的真实数据仍缺。**已补齐**：FR-14 原文兜底（e2e 拒答用例 + `refusal-intake.test.tsx` 3 条单测 + `test_raw_search.py` 3 条后端单测）、管理端鉴权（M5-A）。
 > **诚实边界**：医案抽屉的高亮缺席（§7.4「找不到则不高亮」+ case citation 无 snippet）、五苓散的表头不完全提示（后端 formula 级 `dose_complete` 取「任一变体全 exact」）已逐项写在上面的清单里；默认 `HashingEmbedder` 下的语义召回质量不在本清单范围（见 E3）。
 > **终审收尾（同日）**：上面的 26 条含终审新增的一条真实浏览器用例——`chat.spec.ts`「新会话：真实浏览器里清空转录并重启会话机制」（`replaceState` 后点站内「新会话」→ 转录清空 + 侧栏取消高亮 + 再问一次仍能落到新的会话 id；把 `ChatPanel` 的 `hydrate` 复位摘掉该用例即失败，此前的 jsdom 版本证不了这段，因为那里的导航本身是「Not implemented」）。同轮四处收尾：`/chat/[sessionId]` 改用 `lib/detail:parseId`（R17 口径；实测 20 位数字段 `99999999999999999999` 修复前 500 + 后端 `integer out of range`，修复后 404 且请求不出前端）、错误气泡按 §6.3 把服务端 `detail.message` 跟在「生成失败」后上屏（单测 `tests/unit/chat.test.tsx` 断言 `生成失败：network`）、§9.2 的 `herb` 组成反查补上产出端（中药详情「含方」区 → `/formulas?herb=<药名>`，实测 `?herb=牡桂` 与 `?herb=桂枝` 均 92 条）、摘掉问诊卡里永不命中的「已从历史对话提取」标记（`prefillIntake` 只扫本轮问题）。三条由此产生的 M4 边界连同 `replaceState` 的非对称写在 spec §13 第 11–13 条。第 3 项的古制留痕断言由 `枚` 收紧为整串 `十二枚(劈)`（`zhongyi_e2e`：桂枝汤 id 110 / `经方组成` / 大枣，括号为半角）；第 8 项按证据改写为「摘要作为一条新的待发出提问」，随后那一轮辨证的证明落在 `tests/unit/chat.test.tsx`。复核计数：`npx vitest run` → 63 passed (10 files)、`PW_BROWSER_CHANNEL=chrome npx playwright test` → 26 passed、`npm run typecheck` 与 `npx next build` 绿。
 

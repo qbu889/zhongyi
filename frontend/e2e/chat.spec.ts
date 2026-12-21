@@ -131,12 +131,22 @@ test("医案回答与抽屉原文", async ({ page }) => {
 });
 
 // 尾部已按 M6 spec §4.1 修正：点候选 chip 后「门禁通过但定不出经方」→ needs_more_info 问诊卡，旧「answered 正文」期望是被规格变更作废的 M4 实测行为，非放宽。
-test("拒答卡：无自由发挥、兜底按钮置灰、候选 chips 对齐后端", async ({ page, request }) => {
+test("拒答卡：无自由发挥、原文兜底抽屉可用、候选 chips 对齐后端", async ({ page, request }) => {
   await ask(page, "乳腺癌靶向药有哪些");
   const refusal = page.getByTestId("refusal-card");
   await expect(refusal).toBeVisible({ timeout: 30_000 });
   await expect(refusal).toContainText("本地库未收录");
-  await expect(refusal.getByRole("button", { name: "在原文 text/ 搜一下" })).toBeDisabled();
+  // FR-14：兜底按钮启用，结果只在抽屉里以「原文线索，未经蒸馏校验」展示，不进正文
+  const rawBtn = refusal.getByRole("button", { name: "在原文 text/ 搜一下" });
+  await expect(rawBtn).toBeEnabled();
+  await rawBtn.click();
+  const drawer = page.getByTestId("raw-drawer");
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByTestId("raw-note")).toHaveText("原文线索，未经蒸馏校验");
+  await expect(drawer).toContainText(/共命中 \d+ 行/);
+  await expect(page.getByTestId("answer-body")).toHaveCount(0);
+  await drawer.getByRole("button", { name: "关闭原文抽屉" }).click();
+  await expect(drawer).toBeHidden();
   await expect(page.getByTestId("answer-body")).toHaveCount(0);
 
   // §6.7 第 2 项的「候选 chips」：数量与标题都必须等于这一轮后端下发的 answer.candidates，

@@ -251,3 +251,18 @@ export interface CaseListResponse {
   offset: number;
   items: CaseListItem[];
 }
+
+export interface RawMatch {
+  doc: string;
+  line_no: number;
+  snippet: string;
+}
+
+/** FR-14 原文兜底检索：只进抽屉展示，不进对话正文。 */
+export interface RawSearchResponse {
+  query: string;
+  total: number;
+  files_scanned: number;
+  matches: RawMatch[];
+  note: string;
+}
