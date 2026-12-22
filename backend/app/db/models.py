@@ -288,3 +288,29 @@ class QaLog(Base):
     hit_count: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
                                                  server_default=func.now())
+
+
+class AnswerLog(Base):
+    """FR-15 / PRD §6.2.5 的 👍/👎 反馈表（答案级评价，一条 assistant 消息至多一条反馈）。
+
+    `message_id` 唯一：重复点选/改判走 upsert 覆盖（`vote`/`reason` 更新）；删除会话时
+    `message_id`/`session_id` 置 NULL（与 qa_log 同口径：保留反馈行本身不丢 bad case）。
+    `query`/`intent_class`/`evidence_refs`/`refused` 在提交时从 chat_message 快照写入，
+    管理端看板不用再联表猜。
+    """
+
+    __tablename__ = "answer_log"
+    __table_args__ = (UniqueConstraint("message_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    message_id: Mapped[int | None] = mapped_column(
+        ForeignKey("chat_message.id", ondelete="SET NULL"), nullable=True)
+    session_id: Mapped[int | None] = mapped_column(ForeignKey("chat_session.id"), nullable=True)
+    query: Mapped[str] = mapped_column(Text, default="")
+    intent_class: Mapped[str] = mapped_column(Text, default="")
+    evidence_refs: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    refused: Mapped[bool] = mapped_column(Boolean, default=False)
+    vote: Mapped[str] = mapped_column(Text)                 # up | down
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now())

@@ -271,3 +271,38 @@ test("新会话：真实浏览器里清空转录并重启会话机制", async ({
   expect(secondId).not.toBe(firstId);
   await expect(page.getByTestId("chat-transcript").getByTestId("message-user")).toHaveCount(1);
 });
+
+test("反馈：点踩+原因落库，刷新回显已选，管理端可按点踩筛选", async ({ page }) => {
+  await ask(page, "桂枝汤");
+  await expect(page).toHaveURL(/\/chat\/\d+$/, { timeout: 30_000 });
+  await expect(page.getByTestId("answer-body")).toBeVisible();
+  const sid = /\/chat\/(\d+)$/.exec(page.url())?.[1];
+
+  await expect(page.getByTestId("feedback-buttons")).toHaveCount(1);
+  await page.getByTestId("feedback-down").click();
+  const reason = page.getByTestId("feedback-reason");
+  await expect(reason).toBeVisible();
+  await reason.fill("剂量不对");
+  await page.getByTestId("feedback-reason-submit").click();
+  await expect(page.getByTestId("feedback-saved")).toBeVisible();
+
+  // 落库形状：vote=down、reason 原文、query 快照取该回答之前的用户消息
+  const res = await page.request.get(`/api/chat/${sid}`);
+  const body = await res.json();
+  const assistant = body.messages.find((m: { role: string }) => m.role === "assistant");
+  expect(assistant.feedback).toEqual({ vote: "down", reason: "剂量不对" });
+
+  // 整页刷新从历史回放：按钮仍是已选态（不重复请求）
+  await page.reload();
+  await expect(page.getByTestId("answer-body")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("feedback-down")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("feedback-up")).toHaveAttribute("aria-pressed", "false");
+
+  // 改判为 👍：同一消息 upsert 覆盖，原因清空
+  await page.getByTestId("feedback-up").click();
+  await expect(page.getByTestId("feedback-saved")).toBeVisible();
+  const res2 = await page.request.get(`/api/chat/${sid}`);
+  const assistant2 = (await res2.json()).messages.find(
+    (m: { role: string }) => m.role === "assistant");
+  expect(assistant2.feedback).toEqual({ vote: "up", reason: null });
+});

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
 import { AnswerBody } from "@/components/chat/AnswerBody";
 import { Composer } from "@/components/chat/Composer";
+import { FeedbackButtons } from "@/components/chat/FeedbackButtons";
 import { IntentBadge } from "@/components/chat/IntentBadge";
 import { MessageBubble } from "@/components/chat/MessageBubble";
 import { RetrievalProgress } from "@/components/chat/RetrievalProgress";
@@ -196,6 +197,14 @@ export function ChatPanel({
                 {turn.answer && (turn.answer.status === "answered"
                   || (turn.intakeSkipped && turn.answer.sections.length > 0)) && (
                   <AnswerBody answer={turn.answer} onOpenCitation={setActiveCitation} />
+                )}
+                {/* FR-15：已落库的 assistant 回答（有 messageId）挂 👍/👎；不点击不发请求 */}
+                {turn.messageId !== null && state.sessionId !== null && turn.answer
+                  && (turn.phase === "done" || turn.phase === "refused"
+                    || turn.phase === "needs_more_info") && (
+                  <FeedbackButtons key={`${state.sessionId}-${turn.messageId}`}
+                    sessionId={state.sessionId} messageId={turn.messageId}
+                    initial={turn.feedback ?? null} />
                 )}
                 {turn.phase === "error" && (
                   <div className="mt-2 flex items-center gap-2 text-sm text-cinnabar">

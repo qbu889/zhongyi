@@ -25,6 +25,22 @@ IDEMPOTENT_DDL = (
     """DELETE FROM acupoint a USING acupoint b
         WHERE a.name = b.name AND a.meridian IS NULL AND b.meridian IS NULL AND a.id > b.id""",
     "UPDATE acupoint SET meridian = '' WHERE meridian IS NULL",
+    # FR-15 反馈表（2026-12-22）：新表对旧库的幂等补建（create_all 只在 init_db 里跑，
+    # 已有库升级/reindex 路径靠这里）。列与 app/db/models.py::AnswerLog 对齐。
+    """CREATE TABLE IF NOT EXISTS answer_log (
+        id SERIAL PRIMARY KEY,
+        message_id INTEGER REFERENCES chat_message(id) ON DELETE SET NULL,
+        session_id INTEGER REFERENCES chat_session(id),
+        query TEXT NOT NULL DEFAULT '',
+        intent_class TEXT NOT NULL DEFAULT '',
+        evidence_refs JSONB,
+        refused BOOLEAN NOT NULL DEFAULT FALSE,
+        vote TEXT NOT NULL,
+        reason TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        CONSTRAINT answer_log_message_id_key UNIQUE (message_id)
+    )""",
+    "CREATE INDEX IF NOT EXISTS ix_answer_log_vote ON answer_log (vote)",
 )
 
 

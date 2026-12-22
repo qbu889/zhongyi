@@ -26,7 +26,8 @@ export function historyToTurns(messages: ChatHistoryMessage[]): Turn[] {
           : answer.status === "needs_more_info" ? "needs_more_info" : "done"
         : "interrupted",
       sessionId: null,
-      messageId: null,
+      messageId: answer && typeof next?.id === "number" ? next.id : null,
+      feedback: next?.role === "assistant" ? next.feedback ?? null : null,
       intent: answer?.intent ?? "",
       progress: null,
       citations: answer?.citations ?? [],

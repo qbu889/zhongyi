@@ -4,9 +4,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
-from app.db.models import ChatMessage, ChatSession, QaLog
+from app.db.models import AnswerLog, ChatMessage, ChatSession, QaLog
 from app.db.session import get_session
 from app.rag.schemas import ChatRequest, ChatResponse
 from app.rag.service import answer_question, stream_events
@@ -15,10 +16,18 @@ from app.search import retriever
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
 
+class FeedbackOut(BaseModel):
+    vote: str          # up | down
+    reason: str | None = None
+
+
 class MessageOut(BaseModel):
+    id: int
     role: str
     content: dict
     created_at: datetime
+    # 该 assistant 消息的 👍/👎 反馈（重开会话时回显已投的票）；无反馈/用户消息为 None
+    feedback: FeedbackOut | None = None
 
 
 class ChatHistory(BaseModel):
@@ -88,6 +97,9 @@ def delete_session(session_id: int, session: Session = Depends(get_session)):
         raise HTTPException(404, detail={"code": "session_not_found", "id": session_id})
     session.execute(update(QaLog).where(QaLog.session_id == session_id)
                     .values(session_id=None))
+    # 反馈行保留（bad case 不因删会话而丢），只解除外键引用
+    session.execute(update(AnswerLog).where(AnswerLog.session_id == session_id)
+                    .values(session_id=None, message_id=None))
     session.execute(delete(ChatMessage).where(ChatMessage.session_id == session_id))
     session.delete(chat)
     session.commit()
@@ -117,8 +129,70 @@ def history(session_id: int, session: Session = Depends(get_session)):
     rows = list(session.scalars(
         select(ChatMessage).where(ChatMessage.session_id == session_id)
         .order_by(ChatMessage.id)))
+    feedback_by_msg = {row.message_id: row for row in session.scalars(
+        select(AnswerLog).where(AnswerLog.message_id.in_([m.id for m in rows])))}
     return ChatHistory(session_id=session_id, messages=[
-        MessageOut(role=m.role, content=m.content, created_at=m.created_at) for m in rows])
+        MessageOut(id=m.id, role=m.role, content=m.content, created_at=m.created_at,
+                   feedback=(FeedbackOut(vote=feedback_by_msg[m.id].vote,
+                                         reason=feedback_by_msg[m.id].reason)
+                             if m.id in feedback_by_msg else None))
+        for m in rows])
+
+
+# —— FR-15 / PRD §6.2.5：每条 assistant 回答的 👍/👎（+可选一句话原因）写 answer_log ——
+FEEDBACK_VOTES = ("up", "down")
+FEEDBACK_REASON_MAX = 500
+
+
+class FeedbackBody(BaseModel):
+    vote: str = ""
+    reason: str | None = None
+
+
+@router.post("/{session_id}/messages/{message_id}/feedback")
+def submit_feedback(
+    session_id: int,
+    message_id: int,
+    body: FeedbackBody,
+    session: Session = Depends(get_session),
+) -> dict:
+    """提交/改判一条答案的反馈。同一条消息唯一一行（message_id 唯一，upsert 覆盖 vote/reason）。
+
+    反馈是匿名公开接口（与对话同源），不做登录；`query/intent/evidence_refs/refused`
+    在提交时从 chat_message 快照，管理端看板直接按表读，不再联表还原。
+    """
+    vote = (body.vote or "").strip()
+    if vote not in FEEDBACK_VOTES:
+        raise HTTPException(422, detail={"code": "invalid_feedback_payload",
+                                         "message": "vote 只能是 up 或 down"})
+    reason = (body.reason or "").strip() or None
+    if reason is not None and len(reason) > FEEDBACK_REASON_MAX:
+        raise HTTPException(422, detail={"code": "invalid_feedback_payload",
+                                         "message": f"原因最多 {FEEDBACK_REASON_MAX} 字"})
+    msg = session.get(ChatMessage, message_id)
+    if msg is None or msg.session_id != session_id or msg.role != "assistant":
+        raise HTTPException(404, detail={"code": "message_not_found",
+                                         "message": "该回答消息不存在"})
+    question = session.scalars(
+        select(ChatMessage.content)
+        .where(ChatMessage.session_id == session_id, ChatMessage.role == "user",
+               ChatMessage.id < message_id)
+        .order_by(ChatMessage.id.desc()).limit(1)).first()
+    query = (question or {}).get("text", "") if isinstance(question, dict) else ""
+    content = msg.content or {}
+    refs = [{"ref_type": c.get("ref_type"), "ref_id": c.get("ref_id")}
+            for c in (content.get("citations") or []) if isinstance(c, dict)]
+    values = {
+        "message_id": message_id, "session_id": session_id, "query": query,
+        "intent_class": content.get("intent") or "",
+        "evidence_refs": refs, "refused": content.get("status") == "refused",
+        "vote": vote, "reason": reason,
+    }
+    stmt = pg_insert(AnswerLog).values(**values).on_conflict_do_update(
+        index_elements=["message_id"], set_={"vote": vote, "reason": reason})
+    session.execute(stmt)
+    session.commit()
+    return {"message_id": message_id, "vote": vote, "reason": reason}
 
 
 @router.post("/stream")

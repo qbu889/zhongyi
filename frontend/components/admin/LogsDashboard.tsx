@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useAdminReauth } from "@/components/admin/AdminShell";
 import {
   adminErrorLabel, adminGet, isAdminUnauthorized,
-  type LogList, type LogsSummary, type RefusalList,
+  type FeedbackList, type LogList, type LogsSummary, type RefusalList,
 } from "@/lib/admin";
 
 // 请求窗口（发出去的参数）：后端会钳制到 [1,365] 后回显生效值（R-M5-13），
@@ -197,6 +197,84 @@ export function LogsDashboard() {
           ))}</tbody>
         </table>
       )}
+      <FeedbackPanel />
     </div>
+  );
+}
+
+
+/** FR-15 答案反馈（bad case）：按需加载——点「加载反馈」才发请求，不随看板挂载白跑。
+ * 过滤非空 vote（down=点踩清单，up=点赞，空=全部）；401 交回 AdminShell 重探针。 */
+function FeedbackPanel() {
+  const reprobe = useAdminReauth();
+  const [vote, setVote] = useState("down");
+  const [data, setData] = useState<FeedbackList | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const generation = useRef(0);
+
+  const load = useCallback(() => {
+    const current = ++generation.current;
+    setLoading(true); setError(""); setData(null);
+    adminGet<FeedbackList>(
+      `/api/admin/feedback?limit=${REQUEST_LIMIT}${vote ? `&vote=${vote}` : ""}`)
+      .then((rows) => {
+        if (current !== generation.current) return;
+        setData(rows);
+      })
+      .catch((caught: unknown) => {
+        if (current !== generation.current) return;
+        if (isAdminUnauthorized(caught)) { reprobe(); return; }
+        setError(adminErrorLabel(caught));
+      })
+      .finally(() => {
+        if (current === generation.current) setLoading(false);
+      });
+  }, [vote, reprobe]);
+
+  return (
+    <section data-testid="feedback-panel" className="mt-6">
+      <h2 className="font-serif text-lg">答案反馈（👍/👎）</h2>
+      <div className="mt-1 flex flex-wrap items-center gap-2 text-sm">
+        <label htmlFor="feedback-vote">筛选</label>
+        <select id="feedback-vote" value={vote} onChange={(event) => setVote(event.target.value)}
+          className="rounded border border-line bg-paper px-2 py-1">
+          <option value="down">仅点踩</option>
+          <option value="up">仅点赞</option>
+          <option value="">全部</option>
+        </select>
+        <button type="button" onClick={load} disabled={loading}
+          className="rounded border border-line px-3 py-1 disabled:opacity-50">
+          {loading ? "读取反馈…" : "加载反馈"}
+        </button>
+      </div>
+      {error && (
+        <p role="alert" className="mt-2 text-sm text-cinnabar">反馈加载失败：{error}
+          <button type="button" onClick={load} className="ml-2 underline">重试</button></p>
+      )}
+      {data && data.items.length === 0 && (
+        <p className="mt-2 text-sm text-ink/70">没有符合条件的反馈记录。</p>
+      )}
+      {data && data.items.length > 0 && (
+        <table className="mt-2 w-full border-collapse text-sm">
+          <caption className="text-left text-xs text-ink/70">
+            共 {data.total} 条 · 取前 {data.limit} 条 · 原因与提问来自提交时的快照
+          </caption>
+          <thead><tr className="border-b border-line">
+            {["时间", "票", "意图", "原因", "提问"].map((header) => (
+              <th key={header} scope="col" className="py-1 pr-2 text-left">{header}</th>))}
+          </tr></thead>
+          <tbody>{data.items.map((row) => (
+            <tr key={row.id} className="border-b border-line/60 align-top">
+              <td className="py-1 pr-2">{row.created_at ? new Date(row.created_at).toLocaleString("zh-CN") : "—"}</td>
+              <td className="py-1 pr-2">{row.vote === "down" ? "👎" : "👍"}</td>
+              <td className="py-1 pr-2">{row.intent || "—"}</td>
+              <td className="py-1 pr-2 break-all">{row.reason ?? "—"}</td>
+              <td className="py-1 break-all">{row.query || "—"}</td>
+            </tr>
+          ))}</tbody>
+        </table>
+      )}
+    </section>
   );
 }

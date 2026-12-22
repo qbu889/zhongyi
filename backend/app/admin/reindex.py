@@ -12,11 +12,12 @@
 """
 
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Any
+from typing import Any, Iterator
 
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -40,6 +41,34 @@ from app.git_utils import distilled_commit_hash
 EMBEDDING_MODEL_VERSION = "hashing-2026.10"     # 真实模型由调用方传入 bge-m3@...
 CHUNKING_VERSION = "chunk-2026.10.2"   # .1：穴位切片补治症标签；.2：herb 切片性味补「性」（寒热温凉）
 EXTRACT_RULE_VERSION = "identity-2026.10"
+
+# 跨进程重建互斥锁键：postgres 会话级 advisory lock 的 int64 常量（'ZY' + 1）。
+# 换键即换锁命名空间；单进程时代的 `threading.Lock` 已由它取代（多 worker 才有意义）。
+REINDEX_LOCK_KEY = 0x5A590001
+
+
+@contextmanager
+def reindex_lock(session: Session) -> Iterator[bool]:
+    """`run_reindex` 的跨进程互斥：`pg_try_advisory_lock`（会话级），独立连接持锁、退出即解锁。
+
+    为什么不用事务级 `pg_try_advisory_xact_lock`：`run_reindex` 的事务由调用方掌管，
+    提交/回滚后业务 session 的连接会先回池；只有让持锁连接独立于业务 session，
+    才能保证解锁语句落在同一连接上（advisory lock 跟着连接走）。连接关闭时 PG 也会自动释放。
+    """
+    bind = session.get_bind()
+    engine = getattr(bind, "engine", bind)      # Session(bind=Connection) 时取 .engine
+    conn = engine.connect()
+    try:
+        acquired = bool(conn.execute(text("SELECT pg_try_advisory_lock(:k)"),
+                                     {"k": REINDEX_LOCK_KEY}).scalar())
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": REINDEX_LOCK_KEY})
+                conn.commit()
+    finally:
+        conn.close()
 
 _HERB_DOCS = ("04-神农本草经/中药库.md", "04-神农本草经/药物按味归类.md")
 _FRAMEWORK_DOCS = ("01-内经/核心理论文档.md", "02-伤寒论/六经辨证框架.md",

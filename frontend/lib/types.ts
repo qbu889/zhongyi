@@ -65,10 +65,18 @@ export type StoredMessage =
   | { role: "user"; content: { text: string }; created_at: string }
   | { role: "assistant"; content: Answer; created_at: string };
 
+export interface FeedbackInfo {
+  vote: "up" | "down" | string;
+  reason?: string | null;
+}
+
 export interface ChatHistoryMessage {
+  // 后端 chat_message.id；历史回放（旧夹具/旧响应）可能缺失，故运行时按 number 判定
+  id?: number;
   role: "user" | "assistant";
   content: Record<string, unknown>;
   created_at: string;
+  feedback?: FeedbackInfo | null;
 }
 
 export interface ChatHistory {

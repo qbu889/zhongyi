@@ -7,7 +7,6 @@ router 上，而登录端点必须能匿名访问；不拆就得给每条路由�
 """
 import csv
 import io
-import threading
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 
@@ -19,10 +18,12 @@ from sqlalchemy.orm import Session
 
 from app.admin import auth
 from app.admin.quality import build_quality_report
+from app.config import settings
 from app.admin.reindex import (build_corpus, current_ready_version,
                                default_embedding_model_version, existing_ready,
-                               run_reindex)
-from app.db.models import Formula, FormulaAlias, IndexVersion, PendingFormulaName, QaLog
+                               reindex_lock, run_reindex)
+from app.db.models import (AnswerLog, Formula, FormulaAlias, IndexVersion,
+                           PendingFormulaName, QaLog)
 from app.db.session import get_session
 from app.git_utils import distilled_commit_hash
 
@@ -49,6 +50,11 @@ def require_admin(request: Request) -> None:
         raise _admin_disabled()
     if not auth.verify_cookie(request.cookies.get(auth.COOKIE_NAME)):
         raise HTTPException(401, detail={"code": "admin_unauthorized", "message": "请先登录管理端"})
+    # CSRF 纵深：写方法的浏览器请求带 Origin 时必须同源/在白名单内（读方法不拦，无副作用）
+    if request.method not in ("GET", "HEAD", "OPTIONS") and not auth.origin_allowed(
+            request.headers.get("origin"), request.headers.get("host")):
+        raise HTTPException(403, detail={"code": "admin_origin_forbidden",
+                                         "message": "跨源请求被拒绝"})
 
 
 router = APIRouter(prefix="/api/admin", tags=["admin"],
@@ -79,14 +85,15 @@ def login(body: LoginBody, response: Response) -> dict:
         raise HTTPException(401, detail={"code": "admin_unauthorized", "message": "口令不正确"})
     value, expires_at = auth.issue_cookie()
     response.set_cookie(auth.COOKIE_NAME, value, max_age=auth.cookie_max_age(),
-                        httponly=True, samesite="lax", path="/", secure=False)
+                        httponly=True, samesite="lax", path="/",
+                        secure=settings.admin_cookie_secure)
     return {"enabled": True, "authenticated": True, "expires_at": expires_at}
 
 
 @public_router.post("/session/logout", status_code=204)
 def logout(response: Response) -> None:
     # HttpOnly cookie 前端删不掉，必须由服务端下发清除指令。
-    response.delete_cookie(auth.COOKIE_NAME, path="/")
+    response.delete_cookie(auth.COOKIE_NAME, path="/", secure=settings.admin_cookie_secure)
 
 
 @router.get("/quality-report")
@@ -311,8 +318,9 @@ def decide_pending(
     return {"item": _pending_item(row).model_dump(), "alias_created": alias_created}
 
 
-# —— Task 8：重建的 force、进程内并发锁与结构化失败（规格 §7）——
-REINDEX_LOCK = threading.Lock()
+# —— Task 8：重建的 force、跨进程并发锁与结构化失败（规格 §7）——
+# 锁已从进程内 threading.Lock 换成 PG 会话级 advisory lock（app/admin/reindex.py::reindex_lock）：
+# 多 uvicorn worker / 多进程部署下两个 worker 各持一把本地锁 = 没锁。
 
 
 class ReindexBody(BaseModel):
@@ -330,28 +338,24 @@ def reindex_now(
     body: ReindexBody | None = None,
     session: Session = Depends(get_session),
 ) -> dict:
-    """同步重建。锁是进程内的：当前部署形态是单 uvicorn 进程。
-
-    多进程部署必须换成 DB 级咨询锁（pg_advisory_lock），否则两个 worker 各持一把
-    本地锁 = 没锁。规格 §13 已登记为边界。
+    """同步重建。互斥用 PG 会话级 advisory lock（`pg_try_advisory_lock`），跨进程/多 worker 生效。
 
     响应形状保持 `asdict(ReindexReport)` 不变（§4）。幂等口径同 preview 的 `will_reuse`：
     四元组全同且有 ready 行 → `reused=true`、不产生新版本；`force=true` 跳过该短路，
     旧 ready 行转 `retired`、新行 `ready`，单 ready 不变量由 `run_reindex` 保证。
     """
-    if not REINDEX_LOCK.acquire(blocking=False):
-        raise HTTPException(409, detail={"code": "reindex_in_progress",
-                                         "message": "已有重建在跑，请稍后再试"})
-    try:
-        report = run_reindex(session, force=bool(body and body.force))
-        session.commit()
-        return asdict(report)
-    except Exception as exc:
-        session.rollback()          # run_reindex 由调用方持事务：回滚 = 什么都没发生
-        raise HTTPException(500, detail={"code": "reindex_failed",
-                                         "message": f"重建失败：{exc}"})
-    finally:
-        REINDEX_LOCK.release()
+    with reindex_lock(session) as acquired:
+        if not acquired:
+            raise HTTPException(409, detail={"code": "reindex_in_progress",
+                                             "message": "已有重建在跑，请稍后再试"})
+        try:
+            report = run_reindex(session, force=bool(body and body.force))
+            session.commit()
+            return asdict(report)
+        except Exception as exc:
+            session.rollback()          # run_reindex 由调用方持事务：回滚 = 什么都没发生
+            raise HTTPException(500, detail={"code": "reindex_failed",
+                                             "message": f"重建失败：{exc}"})
 
 
 # —— Task 6：质量报告 CSV 导出。规格 §4.1：七张清单里只有下面四张是"行表"可导；
@@ -597,3 +601,27 @@ def reindex_preview(session: Session = Depends(get_session)) -> dict:
         "corpus_counts": _corpus_counts(corpus),
         "current": _version_item(current),
     }
+
+
+# —— FR-15 反馈（answer_log）：👎 bad case 列表（规格 §8 日志看板配套）——
+@router.get("/feedback")
+def list_feedback(
+    vote: str | None = Query(default=None),
+    limit: int = Query(default=50),
+    offset: int = Query(default=0),
+    session: Session = Depends(get_session),
+) -> dict:
+    """答案级反馈列表：`vote` 透传过滤（如 `?vote=down` 看 bad case），未知值诚实返回空列表；
+    limit/offset 越界端点内钳制并回显（R-M5-12）。只读。"""
+    limit = max(LOGS_LIMIT_MIN, min(limit, LOGS_LIMIT_MAX))
+    offset = max(0, offset)
+    stmt = select(AnswerLog)
+    if vote:
+        stmt = stmt.where(AnswerLog.vote == vote)
+    total = session.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = list(session.scalars(stmt.order_by(AnswerLog.id.desc()).limit(limit).offset(offset)))
+    return {"total": total, "limit": limit, "offset": offset, "items": [
+        {"id": r.id, "created_at": r.created_at.isoformat() if r.created_at else None,
+         "session_id": r.session_id, "message_id": r.message_id, "query": r.query,
+         "intent": r.intent_class, "refused": r.refused, "vote": r.vote, "reason": r.reason}
+        for r in rows]}

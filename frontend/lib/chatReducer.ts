@@ -1,5 +1,5 @@
 import type {
-  Answer, AnswerStatus, ChatResponse, Citation, MetaEvent, Progress,
+  Answer, AnswerStatus, ChatResponse, Citation, FeedbackInfo, MetaEvent, Progress,
 } from "./types";
 
 export type TurnPhase =
@@ -27,6 +27,8 @@ export interface Turn {
   error: string | null;
   intakeSkipped: boolean;
   intakeSubmitted: boolean;
+  // 历史回放带出的已投反馈（FR-15）；新对话轮为 null
+  feedback?: FeedbackInfo | null;
 }
 
 export interface ChatState {

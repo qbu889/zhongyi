@@ -131,6 +131,13 @@ export interface LogItem {
 }
 export interface LogList { total: number; limit: number; offset: number; items: LogItem[] }
 
+/* —— 答案反馈（FR-15，GET /feedback?vote=&limit=&offset=；回显钳制后的 limit/offset）—— */
+export interface FeedbackItem {
+  id: number; created_at: string | null; session_id: number | null; message_id: number | null;
+  query: string; intent: string; refused: boolean; vote: string; reason: string | null;
+}
+export interface FeedbackList { total: number; limit: number; offset: number; items: FeedbackItem[] }
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     cache: "no-store",
@@ -166,6 +173,7 @@ export const adminCsvHref = (list: string) => `/api/admin/quality-report/export?
 export const ADMIN_ERROR_LABELS: Record<string, string> = {
   admin_disabled: "管理端未启用：请设置 ADMIN_TOKEN（至少 16 字符）",
   admin_unauthorized: "口令不正确",
+  admin_origin_forbidden: "跨源请求被拒绝（检查 ADMIN_ALLOWED_ORIGINS）",
   reindex_in_progress: "已有重建在跑，请稍后再试",
   reindex_failed: "重建失败",
   corrupt_corpus_git_state: "读不到语料的 git 状态",

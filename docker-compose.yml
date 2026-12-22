@@ -38,6 +38,10 @@ services:
       REPO_DIR: /repo
       EMBED_BACKEND: ${EMBED_BACKEND:-hashing}
       ADMIN_TOKEN: ${ADMIN_TOKEN:-}       # 空 = 管理端 fail-closed（503 admin_disabled）
+      # 浏览器访问前端用的 origin（写请求 CSRF 纵深校验）；换域名/端口部署时设这个变量
+      ADMIN_ALLOWED_ORIGINS: ${ADMIN_ALLOWED_ORIGINS:-http://localhost:3000}
+      # TLS 终止后设 ADMIN_COOKIE_SECURE=1（本地明文 http 必须保持 0，否则 cookie 不回传）
+      ADMIN_COOKIE_SECURE: ${ADMIN_COOKIE_SECURE:-0}
       HF_HOME: /cache/huggingface
     volumes:
       - ./distilled:/repo/distilled:ro

@@ -93,3 +93,22 @@ def test_ttl_zero_or_negative_falls_back_to_default(monkeypatch):
     assert auth.cookie_max_age() == 60
     _, expiry = auth.issue_cookie()
     assert expiry <= int(time.time()) + 60
+
+
+def test_origin_allowed_same_origin_by_default(monkeypatch):
+    """未配白名单：无 Origin 放行；带 Origin 要求与 Host 同源；null 永不通过。"""
+    monkeypatch.setattr(settings, "admin_allowed_origins", "")
+    assert auth.origin_allowed(None, "zhongyi.example.com") is True
+    assert auth.origin_allowed("http://localhost:3000", "localhost:3000") is True
+    assert auth.origin_allowed("https://evil.example", "zhongyi.example.com") is False
+    assert auth.origin_allowed("null", "zhongyi.example.com") is False
+    assert auth.origin_allowed("http://localhost:3000", None) is False
+
+
+def test_origin_allowed_allowlist_takes_precedence(monkeypatch):
+    monkeypatch.setattr(settings, "admin_allowed_origins",
+                        "https://zhongyi.example.com, http://localhost:3000/")
+    assert auth.origin_allowed("https://zhongyi.example.com", "backend:8000") is True
+    assert auth.origin_allowed("http://localhost:3000", "backend:8000") is True
+    assert auth.origin_allowed("http://localhost:3001", "localhost:3001") is False
+    assert auth.origin_allowed(None, "anything") is True

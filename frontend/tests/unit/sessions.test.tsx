@@ -30,10 +30,10 @@ const answer: Answer = {
 };
 
 const messages: ChatHistoryMessage[] = [
-  { role: "user", content: { text: "桂枝汤" }, created_at: "2026-10-31T10:00:00" },
-  { role: "assistant", content: answer as unknown as Record<string, unknown>,
+  { id: 1, role: "user", content: { text: "桂枝汤" }, created_at: "2026-10-31T10:00:00" },
+  { id: 2, role: "assistant", content: answer as unknown as Record<string, unknown>,
     created_at: "2026-10-31T10:00:01" },
-  { role: "user", content: { text: "风池" }, created_at: "2026-10-31T10:00:02" },
+  { id: 3, role: "user", content: { text: "风池" }, created_at: "2026-10-31T10:00:02" },
 ];
 
 const evidence: EvidenceRef = {

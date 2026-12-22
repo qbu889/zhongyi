@@ -84,3 +84,15 @@ export async function createChat(payload: {
 }): Promise<ChatResponse> {
   return apiPost("/api/chat", payload);
 }
+
+/** FR-15：对一条 assistant 回答投 👍/👎（可选一句话原因）；同消息重复提交为改判。 */
+export type FeedbackVote = "up" | "down";
+
+export async function sendFeedback(
+  sessionId: number,
+  messageId: number,
+  vote: FeedbackVote,
+  reason?: string,
+): Promise<{ message_id: number; vote: FeedbackVote; reason: string | null }> {
+  return apiPost(`/api/chat/${sessionId}/messages/${messageId}/feedback`, { vote, reason });
+}

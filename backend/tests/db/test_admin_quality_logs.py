@@ -5,7 +5,7 @@ import io
 import pytest
 
 from app.admin.reindex import (CHUNKING_VERSION, EMBEDDING_MODEL_VERSION,
-                               EXTRACT_RULE_VERSION, run_reindex)
+                               EXTRACT_RULE_VERSION, REINDEX_LOCK_KEY, run_reindex)
 from app.db.models import IndexVersion
 
 
@@ -309,20 +309,24 @@ def test_force_reindex_appends_version_and_keeps_single_ready(admin_client, inde
     assert ready == 1 and retired >= 1                               # 单 ready 不变量
 
 
-def test_concurrent_reindex_is_rejected_with_409(admin_client, indexed, monkeypatch):
-    from app.api import admin as admin_api
+def test_concurrent_reindex_is_rejected_with_409(admin_client, indexed, engine):
+    """锁是 PG 会话级 advisory lock：另一条连接持有同一 key 时端点回 409（跨进程同语义）。"""
+    from sqlalchemy import text
 
-    assert admin_api.REINDEX_LOCK.acquire(blocking=False), "锁应当可被占住"
-    try:
-        res = admin_client.post("/api/admin/reindex", json={"force": True})
-        assert res.status_code == 409
-        assert res.json()["detail"]["code"] == "reindex_in_progress"
-    finally:
-        admin_api.REINDEX_LOCK.release()
+    with engine.connect() as holder:
+        assert holder.execute(text("SELECT pg_try_advisory_lock(:k)"),
+                              {"k": REINDEX_LOCK_KEY}).scalar() is True
+        try:
+            res = admin_client.post("/api/admin/reindex", json={"force": True})
+            assert res.status_code == 409
+            assert res.json()["detail"]["code"] == "reindex_in_progress"
+        finally:
+            holder.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": REINDEX_LOCK_KEY})
+            holder.commit()
 
 
 def test_reindex_failure_is_structured_500_and_leaves_nothing_published(
-        admin_client, indexed, db_session, monkeypatch):
+        admin_client, indexed, db_session, engine, monkeypatch):
     from app.api import admin as admin_api
 
     before = db_session.query(IndexVersion).count()
@@ -350,5 +354,11 @@ def test_reindex_failure_is_structured_500_and_leaves_nothing_published(
     # 按内容也查不到：不依赖行数恰好相等这种巧合（未来 fixture 加行也会误绿）
     assert db_session.query(IndexVersion).filter_by(commit_hash="0" * 40).count() == 0
     # 锁必须在异常路径也归还：finally 里漏一行，管理端就永久 409 了。
-    assert admin_api.REINDEX_LOCK.acquire(blocking=False), "失败后锁必须已释放"
-    admin_api.REINDEX_LOCK.release()
+    # 用一条独立连接试着抢同一把 advisory lock，抢到即证明已释放。
+    from sqlalchemy import text
+
+    with engine.connect() as probe:
+        assert probe.execute(text("SELECT pg_try_advisory_lock(:k)"),
+                             {"k": REINDEX_LOCK_KEY}).scalar() is True
+        probe.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": REINDEX_LOCK_KEY})
+        probe.commit()

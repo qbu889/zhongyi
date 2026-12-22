@@ -78,6 +78,9 @@ export default defineConfig({
       env: {
         E2E_PORT: "8001",
         ...(adminReady ? { ADMIN_TOKEN: adminToken } : {}),
+        // E2 纵深：Next rewrite 把浏览器同源写请求转发给后端时，Origin 仍是浏览器页面来源
+        // （http://localhost:3000）而后端看到的 Host 是 127.0.0.1:8001——写请求的 Origin 白名单必须与之一致
+        ADMIN_ALLOWED_ORIGINS: FRONTEND_ORIGIN,
       },
       url: `${BACKEND_ORIGIN}/healthz`,
       reuseExistingServer: !process.env.CI,

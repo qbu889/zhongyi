@@ -29,6 +29,7 @@ FAIL_CLOSED_ENDPOINTS = [
     ("GET", "/api/admin/logs", "/api/admin/logs", None),
     ("GET", "/api/admin/logs/summary", "/api/admin/logs/summary", None),
     ("GET", "/api/admin/logs/refusals", "/api/admin/logs/refusals", None),
+    ("GET", "/api/admin/feedback", "/api/admin/feedback", None),
     ("GET", "/api/admin/index-versions", "/api/admin/index-versions", None),
     ("GET", "/api/admin/reindex/preview", "/api/admin/reindex/preview", None),
     ("POST", "/api/admin/reindex", "/api/admin/reindex", None),
@@ -163,3 +164,31 @@ def test_expired_cookie_is_401(make_client, db_session):
     _indexed(client, db_session)
     client.cookies.set(auth.COOKIE_NAME, auth.issue_cookie(ttl=-10)[0])
     assert client.get("/api/admin/quality-report").status_code == 401
+
+
+
+def test_cross_origin_admin_write_is_rejected_403(make_client, db_session):
+    """E2 纵深：已登录的写请求带跨源 Origin → 403 admin_origin_forbidden；同源/无 Origin 照常。"""
+    client = make_client()
+    assert client.post("/api/admin/session", json={"token": TOKEN}).status_code == 200
+    _indexed(client, db_session)
+    blocked = client.post("/api/admin/reindex", json={"force": False},
+                          headers={"Origin": "https://evil.example"})
+    assert blocked.status_code == 403
+    assert blocked.json()["detail"]["code"] == "admin_origin_forbidden"
+    # 读方法与无 Origin 的客户端（curl/测试）不受影响
+    assert client.get("/api/admin/quality-report",
+                      headers={"Origin": "https://evil.example"}).status_code == 200
+    assert client.post("/api/admin/reindex", json={"force": False},
+                       headers={"Origin": "http://testserver"}).status_code == 200
+
+
+def test_cookie_secure_flag_follows_settings(make_client, monkeypatch):
+    client = make_client()
+    monkeypatch.setattr(settings, "admin_cookie_secure", True)
+    res = client.post("/api/admin/session", json={"token": TOKEN})
+    assert res.status_code == 200
+    assert "Secure" in res.headers["set-cookie"]
+    monkeypatch.setattr(settings, "admin_cookie_secure", False)
+    res = client.post("/api/admin/session", json={"token": TOKEN})
+    assert "Secure" not in res.headers["set-cookie"]
