@@ -21,4 +21,5 @@ ENV PYTHONUNBUFFERED=1
 EXPOSE 8000
 
 # 幂等建库/升级（不删数据）→ 起服务；REPO_DIR 由 compose 指向挂载的 /repo
-CMD ["sh", "-c", "python scripts/init_db.py && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+# app.main 只导出 create_app() 工厂（没有模块级 app），必须用 --factory（同 scripts/start_e2e.sh）
+CMD ["sh", "-c", "python scripts/init_db.py && exec uvicorn --factory app.main:create_app --host 0.0.0.0 --port 8000"]

@@ -183,6 +183,27 @@ def test_cross_origin_admin_write_is_rejected_403(make_client, db_session):
                        headers={"Origin": "http://testserver"}).status_code == 200
 
 
+def test_cross_origin_login_and_logout_are_rejected_403(make_client):
+    """public_router 上的登录/登出也是写操作：跨源 Origin 必须 403 且不种 cookie；
+    同源/无 Origin 照常（浏览器登录页 Origin = 页面源，白名单/同源放行）。"""
+    client = make_client()
+    blocked = client.post("/api/admin/session", json={"token": TOKEN},
+                          headers={"Origin": "https://evil.example"})
+    assert blocked.status_code == 403
+    assert blocked.json()["detail"]["code"] == "admin_origin_forbidden"
+    assert "set-cookie" not in blocked.headers
+    # 同源 Origin 登录成功，随后跨源登出被拒（cookie 仍在），同源登出成功
+    ok = client.post("/api/admin/session", json={"token": TOKEN},
+                     headers={"Origin": "http://testserver"})
+    assert ok.status_code == 200
+    assert client.post("/api/admin/session/logout",
+                       headers={"Origin": "https://evil.example"}).status_code == 403
+    assert client.get("/api/admin/session").json()["authenticated"] is True
+    assert client.post("/api/admin/session/logout",
+                       headers={"Origin": "http://testserver"}).status_code == 204
+    assert client.get("/api/admin/session").json()["authenticated"] is False
+
+
 def test_cookie_secure_flag_follows_settings(make_client, monkeypatch):
     client = make_client()
     monkeypatch.setattr(settings, "admin_cookie_secure", True)

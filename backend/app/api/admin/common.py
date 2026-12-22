@@ -28,6 +28,18 @@ def _admin_disabled() -> HTTPException:
                                       "message": "管理端未启用：请设置 ADMIN_TOKEN（至少 16 字符）"})
 
 
+def _enforce_origin(request: Request) -> None:
+    """CSRF 纵深：写方法带 Origin 时必须命中白名单/同源（读方法不拦，无副作用）。
+
+    除了受门 `router` 上的所有写端点，登录（`POST /session`）与登出也调用它——
+    这两条挂在 public_router 上不走 require_admin，但跨站伪造登录/登出同样属于写操作。
+    """
+    if request.method not in ("GET", "HEAD", "OPTIONS") and not auth.origin_allowed(
+            request.headers.get("origin"), request.headers.get("host")):
+        raise HTTPException(403, detail={"code": "admin_origin_forbidden",
+                                         "message": "跨源请求被拒绝"})
+
+
 def require_admin(request: Request) -> None:
     """登录门：未启用 503（fail-closed），未登录 401。判定只走 auth 内核，不在此重实现。
 
@@ -41,11 +53,7 @@ def require_admin(request: Request) -> None:
         raise _admin_disabled()
     if not auth.verify_cookie(request.cookies.get(auth.COOKIE_NAME)):
         raise HTTPException(401, detail={"code": "admin_unauthorized", "message": "请先登录管理端"})
-    # CSRF 纵深：写方法的浏览器请求带 Origin 时必须同源/在白名单内（读方法不拦，无副作用）
-    if request.method not in ("GET", "HEAD", "OPTIONS") and not auth.origin_allowed(
-            request.headers.get("origin"), request.headers.get("host")):
-        raise HTTPException(403, detail={"code": "admin_origin_forbidden",
-                                         "message": "跨源请求被拒绝"})
+    _enforce_origin(request)
 
 
 router = APIRouter(prefix="/api/admin", tags=["admin"],
@@ -69,7 +77,8 @@ def session_state(request: Request) -> dict:
 
 
 @public_router.post("/session")
-def login(body: LoginBody, response: Response) -> dict:
+def login(body: LoginBody, request: Request, response: Response) -> dict:
+    _enforce_origin(request)
     if not auth.admin_enabled():
         raise _admin_disabled()
     if not auth.login_ok(body.token):
@@ -82,6 +91,7 @@ def login(body: LoginBody, response: Response) -> dict:
 
 
 @public_router.post("/session/logout", status_code=204)
-def logout(response: Response) -> None:
+def logout(request: Request, response: Response) -> None:
+    _enforce_origin(request)
     # HttpOnly cookie 前端删不掉，必须由服务端下发清除指令。
     response.delete_cookie(auth.COOKIE_NAME, path="/", secure=settings.admin_cookie_secure)
