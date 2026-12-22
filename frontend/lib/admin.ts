@@ -202,9 +202,7 @@ export const isAdminUnauthorized = (error: unknown): boolean =>
  * 而真正坏的是后端进程。 */
 export type AdminGate = "checking" | "unreachable" | "disabled" | "locked" | "ready";
 
-/** GET /pending 的两条通道（admin.py list_pending：缺省 decision 只回 decision=pending 的
- * 队列行，显式空串是唯一的"全量"通道）。拆成两个常量而不是让调用方裸拼 `?decision=`，
- * 是为了"要全量必须点名 PENDING_ALL_PATH"——误发空值在结构上就回不到默认通道。
- * 追加其余参数：PENDING_PATH 后用 `?`，PENDING_ALL_PATH 后用 `&`。 */
+/** GET /pending 的列表路径（issue #12：删除零消费者的空串全量通道常量
+ * `...?decision=`——管理端所有筛选都只发具体判定值，空串通道没有 UI 使用者；后端仍保留
+ * `decision=` 空串不过滤的老行为，只是前端不再为它留常量）。 */
 export const PENDING_PATH = "/api/admin/pending";
-export const PENDING_ALL_PATH = "/api/admin/pending?decision=";

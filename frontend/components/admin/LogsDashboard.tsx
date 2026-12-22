@@ -30,6 +30,9 @@ export function LogsDashboard() {
   const [refusals, setRefusals] = useState<RefusalList | null>(null);
   const [list, setList] = useState<LogList | null>(null);
   const [intent, setIntent] = useState("");
+  // issue #12：拒答筛选与分页游标（后端 GET /logs 原生支持 refused / offset，此前 UI 没用）
+  const [refused, setRefused] = useState("");
+  const [offset, setOffset] = useState(0);
   const [error, setError] = useState("");
   /** 整枝评审 F-4：`intent` 筛选的陈旧响应守卫，写法与 `app/admin/pending/page.tsx:49-64`
    * 同一个模式（自增序号，响应落地时先比对"这还是最新那次请求吗"，不是就整条丢弃）——
@@ -81,8 +84,11 @@ export function LogsDashboard() {
   const loadList = useCallback(() => {
     const current = listGuard.begin();
     setList(null);
-    adminGet<LogList>(
-      `/api/admin/logs?limit=${REQUEST_LIMIT}${intent ? `&intent=${intent}` : ""}`)
+    const params = new URLSearchParams({ limit: String(REQUEST_LIMIT) });
+    if (intent) params.set("intent", intent);
+    if (refused) params.set("refused", refused);
+    if (offset > 0) params.set("offset", String(offset));
+    adminGet<LogList>(`/api/admin/logs?${params.toString()}`)
       .then((rows) => {
         if (!listGuard.isLatest(current)) return;
         setList(rows);
@@ -92,7 +98,7 @@ export function LogsDashboard() {
         if (isAdminUnauthorized(caught)) { reauthOnce(); return; }
         setError(adminErrorLabel(caught));
       });
-  }, [intent, reauthOnce, listGuard]);
+  }, [intent, refused, offset, reauthOnce, listGuard]);
   useEffect(loadList, [loadList]);
 
   /** 失败面的重试按钮：两条通道一起重取（改前是一个 `load()` 带全部三发，语义不变）。
@@ -138,14 +144,28 @@ export function LogsDashboard() {
         </ul>
       )}
 
-      <label className="mt-4 block text-sm" htmlFor="logs-intent">按意图筛选</label>
-      <select id="logs-intent" value={intent}
-        onChange={(event) => setIntent(event.target.value)}
-        className="mt-1 w-full max-w-xs rounded border border-line bg-paper px-2 py-1 text-sm">
-        {INTENTS.map((value) => (
-          <option key={value || "all"} value={value}>{value || "全部"}</option>
-        ))}
-      </select>
+      <div className="mt-4 flex flex-wrap gap-3">
+        <div>
+          <label className="block text-sm" htmlFor="logs-intent">按意图筛选</label>
+          <select id="logs-intent" value={intent}
+            onChange={(event) => { setIntent(event.target.value); setOffset(0); }}
+            className="mt-1 w-full max-w-xs rounded border border-line bg-paper px-2 py-1 text-sm">
+            {INTENTS.map((value) => (
+              <option key={value || "all"} value={value}>{value || "全部"}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="block text-sm" htmlFor="logs-refused">按是否拒答筛选</label>
+          <select id="logs-refused" value={refused}
+            onChange={(event) => { setRefused(event.target.value); setOffset(0); }}
+            className="mt-1 w-full max-w-xs rounded border border-line bg-paper px-2 py-1 text-sm">
+            <option value="">全部</option>
+            <option value="true">仅拒答</option>
+            <option value="false">仅正常作答</option>
+          </select>
+        </div>
+      </div>
 
       <h2 className="mt-5 font-serif text-lg">高频拒答词（语料补缺清单）</h2>
       {refusals && refusals.items.length === 0 && (
@@ -198,6 +218,20 @@ export function LogsDashboard() {
             </tr>
           ))}</tbody>
         </table>
+      )}
+      {/* issue #12：明细分页导航（offset 取响应回显值；换筛选时 offset 归零） */}
+      {list && list.total > list.limit && (
+        <nav aria-label="日志明细分页" className="mt-2 flex flex-wrap items-center gap-3 text-sm">
+          <button type="button" disabled={list.offset <= 0}
+            onClick={() => setOffset(Math.max(0, list.offset - list.limit))}
+            className="rounded border border-line px-3 py-1 disabled:opacity-50">上一页</button>
+          <span className="text-ink/70">
+            第 {list.offset + (list.items.length ? 1 : 0)}–{list.offset + list.items.length} 条 / 共 {list.total} 条
+          </span>
+          <button type="button" disabled={list.offset + list.limit >= list.total}
+            onClick={() => setOffset(list.offset + list.limit)}
+            className="rounded border border-line px-3 py-1 disabled:opacity-50">下一页</button>
+        </nav>
       )}
       <FeedbackPanel />
     </div>

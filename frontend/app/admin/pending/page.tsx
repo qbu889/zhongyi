@@ -10,9 +10,10 @@ import {
 import { useLatestRequest } from "@/lib/useLatestRequest";
 
 const REASONS = ["", "no_formula_name", "multi_name_row", "no_composition", "pair_without_composition"];
-/** 指针 §5：`GET /api/admin/pending` 缺省只回 `decision=pending` 的行，显式传值按该值过滤，
- * 而 `?decision=`（显式空串）是唯一的**全量**通道。本页只发这里列出的具体值，永不发空串，
- * 所以 `PENDING_ALL_PATH` 在本页用不上——"看已判定"是一条条判定值看，不是把全表捞回来。 */
+/** 指针 §5：`GET /api/admin/pending` 缺省只回 `decision=pending` 的行，显式传值按该值过滤。
+ * 本页只发这里列出的具体值，永不发空串（"看已判定"是一条条判定值看，不是把全表捞回来）。 */
+const PAGE_LIMIT = 200;
+
 const DECISIONS = [
   { value: "pending", label: "待审（pending）" },
   { value: "merged", label: "已归并（merged）" },
@@ -35,6 +36,8 @@ function PendingBody() {
   const [data, setData] = useState<PendingList | null>(null);
   const [error, setError] = useState("");
   const [nonce, setNonce] = useState(0);
+  // issue #12：分页游标。后端 limit 上限 200，超出的行用上一页/下一页翻（offset 回显在响应里）。
+  const [offset, setOffset] = useState(0);
   /** 修复轮 3：陈旧响应守卫（自增序号制，不选 AbortController——理由记在 task-15-report.md「修复轮 3」）。
    *
    * 缺陷本体：`load()` 每次先 `setData(null)`（收起上一屏的行），PendingTable 随之整棵卸载，而上一张
@@ -58,7 +61,8 @@ function PendingBody() {
     // F-3（规格 §9:123 截断面）：显式要 `limit=200`（端点钳制到 [1,200] 并回显，admin.py:130-139 /
     // list_pending 的 max 常量），让 pending 队列一次就装得下当前全量（真实基线 64 行、单原因筛选仍 >50）。
     // 缺省 limit=50 时「请用筛选缩小范围」是给不到剩余行的建议；真超过 200 时的分页 UI 登记 T16。
-    params.set("limit", "200");
+    params.set("limit", String(PAGE_LIMIT));
+    if (offset > 0) params.set("offset", String(offset));
     adminGet<PendingList>(`${PENDING_PATH}?${params.toString()}`)
       .then((payload) => {
         // 陈旧响应丢弃：晚到的旧筛选结果不许覆盖最新一次的视图。
@@ -71,7 +75,7 @@ function PendingBody() {
         if (isAdminUnauthorized(caught)) { reprobe(); return; }
         setError(adminErrorLabel(caught));
       });
-  }, [decision, reason, reprobe, begin, isLatest]);
+  }, [decision, reason, offset, reprobe, begin, isLatest]);
   useEffect(load, [load, nonce]);
 
   return (
@@ -80,7 +84,7 @@ function PendingBody() {
         <div>
           <label className="block text-sm" htmlFor="pending-decision">按判定筛选</label>
           <select id="pending-decision" value={decision}
-            onChange={(event) => setDecision(event.target.value)}
+            onChange={(event) => { setDecision(event.target.value); setOffset(0); }}
             className="mt-1 w-full max-w-xs rounded border border-line bg-paper px-2 py-1">
             {DECISIONS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
           </select>
@@ -88,7 +92,7 @@ function PendingBody() {
         <div>
           <label className="block text-sm" htmlFor="pending-reason">按原因筛选</label>
           <select id="pending-reason" value={reason}
-            onChange={(event) => setReason(event.target.value)}
+            onChange={(event) => { setReason(event.target.value); setOffset(0); }}
             className="mt-1 w-full max-w-xs rounded border border-line bg-paper px-2 py-1">
             {REASONS.map((value) => <option key={value || "all"} value={value}>{value || "全部"}</option>)}
           </select>
@@ -100,17 +104,30 @@ function PendingBody() {
       )}
       {!error && !data && <p role="status" className="mt-3 text-sm text-ink/70">读取候选队列…</p>}
       {!error && data && (data.items.length === 0
-        ? <p className="mt-2 text-sm text-ink/70">该筛选下没有候选行。</p>
+        ? <p className="mt-2 text-sm text-ink/70">{data.offset > 0 ? "本页没有更多候选行，请回上一页。" : "该筛选下没有候选行。"}</p>
         : <>
-          {/* limit 由后端钳制到 [1,200] 并回显实际生效值（admin.py:150）；本屏装不下整条队列时
-            * 说明白截断，不让维护者以为审完看到的那几十条就是全部。 */}
+          {/* limit 由后端钳制到 [1,200] 并回显实际生效值；本屏装不下整条队列时说明白截断，
+            * 并用下方分页翻看余量（issue #12：不再只丢一句「请用筛选缩小范围」）。 */}
           {data.items.length < data.total && (
-            <p className="mt-2 text-xs text-ink/70">后端 limit 上限 200：共 {data.total} 条，此屏载入前 {data.items.length} 条（limit {data.limit}）。请用筛选缩小范围。</p>
+            <p className="mt-2 text-xs text-ink/70">后端 limit 上限 200：共 {data.total} 条，此屏载入前 {data.items.length} 条（limit {data.limit}）。</p>
           )}
           <div className="mt-2 overflow-x-auto">
             <PendingTable items={data.items} total={data.total}
               onChanged={() => setNonce((n) => n + 1)} />
           </div>
+          {data.total > data.limit && (
+            <nav aria-label="候选队列分页" className="mt-2 flex flex-wrap items-center gap-3 text-sm">
+              <button type="button" disabled={data.offset <= 0}
+                onClick={() => setOffset(Math.max(0, data.offset - data.limit))}
+                className="rounded border border-line px-3 py-1 disabled:opacity-50">上一页</button>
+              <span className="text-ink/70">
+                第 {data.offset + 1}–{data.offset + data.items.length} 条 / 共 {data.total} 条
+              </span>
+              <button type="button" disabled={data.offset + data.limit >= data.total}
+                onClick={() => setOffset(data.offset + data.limit)}
+                className="rounded border border-line px-3 py-1 disabled:opacity-50">下一页</button>
+            </nav>
+          )}
         </>)}
     </>
   );

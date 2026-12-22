@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 
 import { useAdminReauth } from "@/components/admin/AdminShell";
 import { FormulaPicker } from "@/components/admin/FormulaPicker";
@@ -41,6 +41,16 @@ export function PendingTable({ items, total, onChanged }: {
    * 与仓库既有做法同一形状（`LoginCard` 的 `busy`、`ReindexPanel` 的 `phase === "running"`），非新发明。 */
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  // issue #13：写操作终态（成功收起行内面板 / 失败回显原因）时，被点击的「确认」按钮随面板
+  // 卸载或由焦点链断开，焦点掉回 body；把焦点收到表格底部状态消息上（tabIndex=-1）。
+  const statusRef = useRef<HTMLParagraphElement>(null);
+  const shouldFocusStatus = useRef(false);
+  useEffect(() => {
+    if (shouldFocusStatus.current && message !== "") {
+      shouldFocusStatus.current = false;
+      statusRef.current?.focus();
+    }
+  }, [message]);
 
   async function submit(id: number, body: Record<string, unknown>) {
     if (busyRef.current) return;   // 双击/竞态护栏：在途期间不再发第二次写。
@@ -51,6 +61,7 @@ export function PendingTable({ items, total, onChanged }: {
     setMessage("");
     try {
       const result = await adminPost<DecisionResult>(`/api/admin/pending/${id}/decision`, body);
+      shouldFocusStatus.current = true;
       setDraft(null);
       // 规格 §14-5：`merged` 分支读 `alias_created`（后端幂等分支 admin.py:304-310 回 false）。
       // false → 判定**已记录**、只是 alias **未新增**（该别名已存在），不能让维护者以为整次操作失败；
@@ -63,6 +74,7 @@ export function PendingTable({ items, total, onChanged }: {
       // 指针 §4：写动作（三动作全是 POST）的 401 = 会话过期，交回 AdminShell 重新探针；
       // 绝不进 adminErrorLabel——表里 admin_unauthorized 是「口令不正确」，对没输口令的人是误诊。
       if (isAdminUnauthorized(error)) { reprobe(); return; }
+      shouldFocusStatus.current = true;
       setMessage(adminErrorLabel(error));
     } finally {
       busyRef.current = false;
@@ -206,7 +218,8 @@ export function PendingTable({ items, total, onChanged }: {
           })}
         </tbody>
       </table>
-      <p role="status" aria-live="polite" className="mt-2 min-h-5 text-sm text-cinnabar">{message}</p>
+      <p ref={statusRef} tabIndex={-1} role="status" aria-live="polite"
+        className="mt-2 min-h-5 text-sm text-cinnabar focus:outline-none">{message}</p>
     </div>
   );
 }

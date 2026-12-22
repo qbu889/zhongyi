@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import { search } from "@/lib/api";
 import { refHref } from "@/lib/refs";
@@ -27,6 +27,8 @@ export function SearchSuggest({
    * 那条回归锁不是可选优化。 */
   onPick?: (hit: SearchHit) => void;
 }) {
+  // issue #13：检索框 id 改由 useId 生成（组件多处渲染时不再撞 id，label 不会串台）
+  const searchId = useId();
   const [query, setQuery] = useState(initialQuery);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [open, setOpen] = useState(false);
@@ -62,8 +64,8 @@ export function SearchSuggest({
         onCommit(query.trim());
         setOpen(false);
       }}>
-        <label htmlFor="library-search" className="font-semibold">检索</label>
-        <input id="library-search" type="search" aria-label="检索" value={query}
+        <label htmlFor={searchId} className="font-semibold">检索</label>
+        <input id={searchId} type="search" aria-label="检索" value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => { if (event.key === "Escape") setOpen(false); }}
           placeholder="方名 / 药名 / 穴位 / 症状"

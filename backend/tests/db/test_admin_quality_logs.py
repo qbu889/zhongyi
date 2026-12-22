@@ -201,12 +201,12 @@ def test_preview_is_read_only_and_reports_change_flag(admin_client, indexed, db_
 
 
 def test_preview_maps_git_failure_to_503(admin_client, monkeypatch):
-    from app.api import admin as admin_api
+    from app.api.admin import reindex_routes
 
     def boom(repo_dir=None):
         raise ValueError("distilled/ 无提交历史")
 
-    monkeypatch.setattr(admin_api, "distilled_commit_hash", boom)
+    monkeypatch.setattr(reindex_routes, "distilled_commit_hash", boom)
     res = admin_client.get("/api/admin/reindex/preview")
     assert res.status_code == 503
     detail = res.json()["detail"]
@@ -327,7 +327,7 @@ def test_concurrent_reindex_is_rejected_with_409(admin_client, indexed, engine):
 
 def test_reindex_failure_is_structured_500_and_leaves_nothing_published(
         admin_client, indexed, db_session, engine, monkeypatch):
-    from app.api import admin as admin_api
+    from app.api.admin import reindex_routes
 
     before = db_session.query(IndexVersion).count()
 
@@ -343,7 +343,7 @@ def test_reindex_failure_is_structured_500_and_leaves_nothing_published(
         session.flush()
         raise RuntimeError("注入失败")
 
-    monkeypatch.setattr(admin_api, "run_reindex", boom)
+    monkeypatch.setattr(reindex_routes, "run_reindex", boom)
     res = admin_client.post("/api/admin/reindex", json={"force": True})
     assert res.status_code == 500
     detail = res.json()["detail"]

@@ -254,7 +254,7 @@ def indexer_default_embedder():
 def default_embedding_model_version() -> str:
     """管理端不显式传 embedder 时 `run_reindex` 将落到的 embedding 版本。
 
-    preview 与 POST /reindex 走的是同一条默认链路（`app/api/admin.py` 里
+    preview 与 POST /reindex 走的是同一条默认链路（`app/api/admin/reindex_routes.py` 里
     `run_reindex(session, force=...)`），比对 `existing_ready` 必须用同一个值，
     否则两边算出来的"会不会复用"又不是同一个谓词。
     """

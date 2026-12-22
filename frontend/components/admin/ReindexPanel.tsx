@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { useAdminReauth } from "@/components/admin/AdminShell";
 import { ApiError } from "@/lib/api";
@@ -28,6 +28,18 @@ export function ReindexPanel({ onDone }: { onDone: () => void }) {
   /** 强制重建的 UI 归属（R-M5-17）：默认不勾选，唯一一条发请求的路径从本状态取 force。
    * 不给它开第二个按钮——两个入口必然漂移。 */
   const [force, setForce] = useState(false);
+  // issue #13：强制重建复选框 id 改由 useId 生成（同屏多实例不再撞 id）
+  const forceId = useId();
+  // issue #13：写操作进入终态时，被聚焦的「确认重建」/force 复选框会随 PRE_WRITE 一起卸载，
+  // 焦点掉回 body；终态把焦点收到状态消息上（tabIndex=-1），键盘与读屏都能接着听到结果。
+  const statusRef = useRef<HTMLParagraphElement>(null);
+  const shouldFocusStatus = useRef(false);
+  useEffect(() => {
+    if (shouldFocusStatus.current && (TERMINAL.has(phase) || message !== "")) {
+      shouldFocusStatus.current = false;
+      statusRef.current?.focus();
+    }
+  }, [phase, message]);
 
   async function loadPreview() {
     setPhase("previewing"); setMessage(""); setReport(null);
@@ -52,6 +64,7 @@ export function ReindexPanel({ onDone }: { onDone: () => void }) {
       // 永不可达（`admin.py:346` 原样透传 `body.force`）。勾选即维护者点名"我不管，重来一遍"，
       // 后端此时必全量重建并新起一个版本行。
       const result = await adminPost<ReindexReport>("/api/admin/reindex", { force });
+      shouldFocusStatus.current = true;
       // 一次性升级语义（控制人裁定）：请求一返回就回到不勾选，成功与失败都算用完。
       // 勾选是「这一次强制重建」，不是「以后都强制」——留着它，下一次「确认重建」
       // 会在用户以为走复用路径的情况下再把整库强制重建一遍。
@@ -72,6 +85,7 @@ export function ReindexPanel({ onDone }: { onDone: () => void }) {
       // 下一次点「确认重建」会静默地强制重建。
       setForce(false);
       if (isAdminUnauthorized(error)) { setPhase("confirm"); reprobe(); return; }
+      shouldFocusStatus.current = true;
       setMessage(adminErrorLabel(error));
       // 500 reindex_failed（事务已回滚）进 failed 终态；409 等可重试错误退回 confirm——
       // 两条路径都必须离开 running，页面上不许残留「重建进行中」。
@@ -106,11 +120,11 @@ export function ReindexPanel({ onDone }: { onDone: () => void }) {
               label 即该控件的可访问名，不靠外层 group 的名字；running 期间禁用，
               原因沿用下面那一行「重建进行中…」，不新增第二处解释。 */}
           <div className="mt-2">
-            <input id="reindex-force" type="checkbox" checked={force}
+            <input id={forceId} type="checkbox" checked={force}
               disabled={phase === "running"}
               onChange={(event) => setForce(event.target.checked)}
               className="mr-1 align-middle" />
-            <label htmlFor="reindex-force">强制重建（即使语料与规则未变化）</label>
+            <label htmlFor={forceId}>强制重建（即使语料与规则未变化）</label>
             <p className="mt-1 text-xs text-ink/70">强制重建会新起一个索引版本；同步执行期间页面不可用。</p>
           </div>
         </div>
@@ -122,7 +136,8 @@ export function ReindexPanel({ onDone }: { onDone: () => void }) {
         </button>
       )}
       {phase === "running" && <p className="mt-2 text-sm text-ink/70">重建进行中（同步执行，整库约数秒）…</p>}
-      <p role="status" aria-live="polite" className="mt-2 min-h-5 text-sm text-cinnabar">{message}</p>
+      <p ref={statusRef} tabIndex={-1} role="status" aria-live="polite"
+        className="mt-2 min-h-5 text-sm text-cinnabar focus:outline-none">{message}</p>
       {report && !report.reused && (
         <p className="mt-1 text-xs text-ink/70">旧版本已 retired，新版本 #{report.version_id} 现为唯一 ready。</p>
       )}

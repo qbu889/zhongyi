@@ -20,6 +20,7 @@ from app.db.models import (
     IndexVersion,
     PendingFormulaName,
 )
+from app.admin.reindex import current_ready_version
 from app.etl.parse_formulas import is_annotation
 
 DOSE_STATES = ("exact", "approx", "count_only", "absent", "unknown_unit")
@@ -43,8 +44,9 @@ class QualityReport:
 
 
 def _current_version(session: Session) -> dict[str, Any]:
-    row = session.scalar(select(IndexVersion).where(IndexVersion.status == "ready")
-                         .order_by(IndexVersion.id.desc()))
+    """当前 ready 版本行的报告视图。哪行是 current 由 `reindex.current_ready_version` 单点判定
+    （issue #10：原先这里与 index-versions 各写一份同样的查询，口径有漂移风险）。"""
+    row = current_ready_version(session)
     if row is None:
         return {"id": None, "status": "no-ready-index"}
     return {"id": row.id, "commit_hash": row.commit_hash, "status": row.status,

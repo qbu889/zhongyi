@@ -41,7 +41,7 @@ def create_app() -> FastAPI:
     app.include_router(evidence_api.router)
     app.include_router(tools_api.router)
     app.include_router(raw_search_api.router)     # FR-14 原文兜底检索（只进抽屉，不进生成）
-    # §10 E2 落地：管理端拆到 app/api/admin.py，public_router 管登录与探针，
+    # §10 E2 落地：管理端在 app/api/admin/ 包（issue #10 按数据面分文件），public_router 管登录与探针，
     # router 整体受 require_admin 登录门保护（M5-A Task 2）。
     app.include_router(admin_api.public_router)
     app.include_router(admin_api.router)
