@@ -1,9 +1,18 @@
-# NFR-7：单条 compose 可起（API + DB + 前端）。M1 只交付 DB 与 backend 构建，
-# 前端在 M4 接入后追加 service。
+# NFR-7：单条 compose 可起（API + DB + 前端）。
+#
+# 用法：
+#   docker compose up -d --build                       # 默认 hashing embedder（轻量、无语义）
+#   INSTALL_BGE_M3=1 EMBED_BACKEND=bge-m3 ADMIN_TOKEN=... docker compose up -d --build   # 真实语义
+# 入口：前端 http://localhost:3000 ，后端 http://localhost:${BACKEND_PORT:-8002}/healthz
+# 本机 8000 常被其他应用占用，故后端映射到 8002（容器内仍是 8000，前端走服务名 backend:8000）。
+#
+# 语料挂载：distilled/ text/ 与 .git 只读挂到 /repo（backend 的 REPO_DIR）；
+#   .git 供 run_reindex 计算 distilled commit hash（NFR-6），容器内已配 safe.directory=/repo。
+#   首次启动由 scripts/init_db.py 幂等建表/补列/建索引（不删数据），之后每次启动四元组未变即复用。
 #
 # 注意（2026-10-28 环境记录）：本机 Homebrew pgvector bottle 仅提供 postgresql@17/@18
-# 产物，无法给本地 PG 16.15 装 vector 扩展，因此**本地开发直接用 brew 的 postgresql@16**，
-# 不依赖本文件的 db 服务；本文件作为 CI / 部署产物保留（CI 内可用 pgvector 镜像）。
+# 产物，无法给本地 PG 16.15 装 vector 扩展，因此**本地开发直接用 brew 的 postgresql@16**；
+# 本文件作为部署产物保留（db 用 pgvector 镜像）。
 services:
   db:
     image: pgvector/pgvector:pg16
@@ -19,5 +28,46 @@ services:
       timeout: 3s
       retries: 10
 
+  backend:
+    build:
+      context: ./backend
+      args:
+        INSTALL_BGE_M3: ${INSTALL_BGE_M3:-0}
+    environment:
+      DATABASE_URL: postgresql+psycopg://zhongyi:zhongyi@db:5432/zhongyi_dev
+      REPO_DIR: /repo
+      EMBED_BACKEND: ${EMBED_BACKEND:-hashing}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}       # 空 = 管理端 fail-closed（503 admin_disabled）
+      HF_HOME: /cache/huggingface
+    volumes:
+      - ./distilled:/repo/distilled:ro
+      - ./text:/repo/text:ro
+      - ./scripts:/repo/scripts:ro     # scripts_loader 复用提取脚本（在 repo_dir/scripts 下加载）
+      - ./.git:/repo/.git:ro
+      - hf_cache:/cache/huggingface       # BGE-M3 模型缓存（换库不重下）
+    ports: ["${BACKEND_PORT:-8002}:8000"]
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        BACKEND_ORIGIN: http://backend:8000
+    environment:
+      BACKEND_ORIGIN: http://backend:8000
+    ports: ["${FRONTEND_PORT:-3000}:3000"]
+    depends_on:
+      backend:
+        condition: service_healthy
+
 volumes:
   pgdata:
+  hf_cache:
