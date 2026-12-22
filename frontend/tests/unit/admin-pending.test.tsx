@@ -228,7 +228,7 @@ describe("PendingTable 三个判定动作", () => {
     expect(screen.getByRole("button", { name: "确认归并" })).toBeEnabled();
   });
 
-  it("动作与参数不匹配（422 invalid_decision_payload）：走 adminErrorLabel 的「参数不完整」", async () => {
+  it("动作与参数不匹配（422 invalid_decision_payload）：透出后端逐字段原因（issue #14）", async () => {
     const user = userEvent.setup();
     const seen: unknown[] = [];
     server.use(http.post("/api/admin/pending/1/decision", async ({ request }) => {
@@ -241,9 +241,9 @@ describe("PendingTable 三个判定动作", () => {
     await user.click(screen.getByRole("button", { name: "判为噪声" }));
     await user.click(screen.getByRole("button", { name: "确认判噪声" }));
     await waitFor(() => expect(seen).toHaveLength(1));
-    const status = await screen.findByText("参数不完整");
-    expect(status.textContent).toBe("参数不完整");
-    expect(screen.queryByText(/只支持 merged/)).not.toBeInTheDocument();
+    const status = await screen.findByText("未知动作「noise」，只支持 merged/confirmed_new/noise");
+    expect(status.textContent).toBe("未知动作「noise」，只支持 merged/confirmed_new/noise");
+    expect(screen.queryByText("参数不完整")).not.toBeInTheDocument();
   });
 
   it("写动作 401：交回 AdminShell 重新探针，不查标签表也不显示「口令不正确」", async () => {

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useAdminReauth } from "@/components/admin/AdminShell";
+import { useLatestRequest } from "@/lib/useLatestRequest";
 import {
   adminErrorLabel, adminGet, isAdminUnauthorized,
   type FeedbackList, type LogList, type LogsSummary, type RefusalList,
@@ -40,8 +41,9 @@ export function LogsDashboard() {
    * 与 `intent` **无关**（参数只有 window_days），跟着白跑一遍只把交叠窗口扩大三倍。
    * 所以这里拆成两条通道：概览（summary+refusals）只在挂载与显式重试时取，明细（logs）
    * 随 `intent` 重取并带守卫。序号各一条——两条通道各自覆盖各自的字段，不会互相追。 */
-  const listGeneration = useRef(0);
-  const overviewGeneration = useRef(0);
+  // 两条通道各一枚陈旧响应守卫令牌（issue #11：make 自 lib/useLatestRequest.ts）
+  const listGuard = useLatestRequest();
+  const overviewGuard = useLatestRequest();
   /** 401 只让门重探针一次：拆成两条通道后，两个在途请求会各自撞见同一个过期会话，
    * 各调一次 `reprobe()` 就是两次探针（原单 `load()` 形状只发一次）。门是同一份状态，
    * 重复探针没有新信息；组件在门翻到 locked 时整棵卸载，ref 随卸载归零，不存在"一次永久"。 */
@@ -54,7 +56,7 @@ export function LogsDashboard() {
 
   /** 概览两发（与 intent 无关）：窗口写死在参数里，只随挂载/重试重取。 */
   const loadOverview = useCallback(() => {
-    const current = ++overviewGeneration.current;
+    const current = overviewGuard.begin();
     setError("");
     Promise.all([
       adminGet<LogsSummary>(`/api/admin/logs/summary?window_days=${REQUEST_WINDOW_DAYS}`),
@@ -62,35 +64,35 @@ export function LogsDashboard() {
     ])
       .then(([sum, rank]) => {
         // 陈旧响应丢弃：晚到的旧概览不许覆盖最新一次的视图。
-        if (current !== overviewGeneration.current) return;
+        if (!overviewGuard.isLatest(current)) return;
         setSummary(sum); setRefusals(rank);
       })
       .catch((caught: unknown) => {
-        if (current !== overviewGeneration.current) return;
+        if (!overviewGuard.isLatest(current)) return;
         // 指针 §1：401 = 会话过期，交回 AdminShell 重新探针，不查标签表。
         if (isAdminUnauthorized(caught)) { reauthOnce(); return; }
         setError(adminErrorLabel(caught));
       });
-  }, [reauthOnce]);
+  }, [reauthOnce, overviewGuard]);
   useEffect(loadOverview, [loadOverview]);
 
   /** 明细那一发才随 `intent` 重取；换筛选时先收起上一屏的行（加载中、失败、空、有数据是四面，
    * 不同时出现——与 pending 页同一口径），所以守卫不只是防覆盖，也防"新筛选配旧结果"。 */
   const loadList = useCallback(() => {
-    const current = ++listGeneration.current;
+    const current = listGuard.begin();
     setList(null);
     adminGet<LogList>(
       `/api/admin/logs?limit=${REQUEST_LIMIT}${intent ? `&intent=${intent}` : ""}`)
       .then((rows) => {
-        if (current !== listGeneration.current) return;
+        if (!listGuard.isLatest(current)) return;
         setList(rows);
       })
       .catch((caught: unknown) => {
-        if (current !== listGeneration.current) return;
+        if (!listGuard.isLatest(current)) return;
         if (isAdminUnauthorized(caught)) { reauthOnce(); return; }
         setError(adminErrorLabel(caught));
       });
-  }, [intent, reauthOnce]);
+  }, [intent, reauthOnce, listGuard]);
   useEffect(loadList, [loadList]);
 
   /** 失败面的重试按钮：两条通道一起重取（改前是一个 `load()` 带全部三发，语义不变）。
@@ -211,26 +213,26 @@ function FeedbackPanel() {
   const [data, setData] = useState<FeedbackList | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const generation = useRef(0);
+  const guard = useLatestRequest();
 
   const load = useCallback(() => {
-    const current = ++generation.current;
+    const current = guard.begin();
     setLoading(true); setError(""); setData(null);
     adminGet<FeedbackList>(
       `/api/admin/feedback?limit=${REQUEST_LIMIT}${vote ? `&vote=${vote}` : ""}`)
       .then((rows) => {
-        if (current !== generation.current) return;
+        if (!guard.isLatest(current)) return;
         setData(rows);
       })
       .catch((caught: unknown) => {
-        if (current !== generation.current) return;
+        if (!guard.isLatest(current)) return;
         if (isAdminUnauthorized(caught)) { reprobe(); return; }
         setError(adminErrorLabel(caught));
       })
       .finally(() => {
-        if (current === generation.current) setLoading(false);
+        if (guard.isLatest(current)) setLoading(false);
       });
-  }, [vote, reprobe]);
+  }, [vote, reprobe, guard]);
 
   return (
     <section data-testid="feedback-panel" className="mt-6">

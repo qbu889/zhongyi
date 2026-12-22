@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { AdminShell, useAdminReauth } from "@/components/admin/AdminShell";
 import { PendingTable } from "@/components/admin/PendingTable";
 import {
   PENDING_PATH, adminErrorLabel, adminGet, isAdminUnauthorized, type PendingList,
 } from "@/lib/admin";
+import { useLatestRequest } from "@/lib/useLatestRequest";
 
 const REASONS = ["", "no_formula_name", "multi_name_row", "no_composition", "pair_without_composition"];
 /** 指针 §5：`GET /api/admin/pending` 缺省只回 `decision=pending` 的行，显式传值按该值过滤，
@@ -46,9 +47,9 @@ function PendingBody() {
    * 不是就整条丢弃。两个入口——筛选变更（decision/reason → 新的 load）与 `onChanged()` 触发的
    * nonce 重取——都汇聚到本函数，所以一处守卫同时管住。
    * 不用 `setTimeout`/固定延时去"等旧请求过去"：那只是把一种竞态换成另一种竞态。 */
-  const generation = useRef(0);
+  const { begin, isLatest } = useLatestRequest();
   const load = useCallback(() => {
-    const current = ++generation.current;
+    const current = begin();
     setError("");
     // 换筛选/重新加载时先收起上一屏的行：加载中、失败、空、有数据是四面，不同时出现。
     setData(null);
@@ -61,16 +62,16 @@ function PendingBody() {
     adminGet<PendingList>(`${PENDING_PATH}?${params.toString()}`)
       .then((payload) => {
         // 陈旧响应丢弃：晚到的旧筛选结果不许覆盖最新一次的视图。
-        if (current !== generation.current) return;
+        if (!isLatest(current)) return;
         setData(payload);
       })
       .catch((caught: unknown) => {
-        if (current !== generation.current) return;
+        if (!isLatest(current)) return;
         // 指针 §1/§4：数据端点 401 = 会话过期，交回 AdminShell 重新探针，不查标签表。
         if (isAdminUnauthorized(caught)) { reprobe(); return; }
         setError(adminErrorLabel(caught));
       });
-  }, [decision, reason, reprobe]);
+  }, [decision, reason, reprobe, begin, isLatest]);
   useEffect(load, [load, nonce]);
 
   return (
