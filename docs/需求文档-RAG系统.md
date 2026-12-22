@@ -73,7 +73,7 @@
 - **目标用户**：
   1. 中医学习者/从业者：症状→辨证→查方→转克→取穴 的完整链路；
   2. 知识库维护者：重新蒸馏后一键重建索引，查看校验报告。
-- **明确不做**（一期）：多模态（舌象图片）、处方对接药房、移动端原生 App、社区/UGC 医案。
+- **明确不做**（一期）：多模态（舌象图片）、处方对接药房、移动端原生 App、社区/UGC 医案、**十八反/十九畏自动配伍审查**（该内容只见于 `text/倪海夏-汉唐中医方剂讲解.txt`，`distilled/` 内没有，一期无数据可依；见 §10 E2）。
 
 ---
 
@@ -451,7 +451,7 @@ formula_variant_pair(formula_id, variant_a, variant_b, pairing_method /*declared
 > **运行前提（e2e 口令，必读）**：`export E2E_ADMIN_TOKEN=你的口令`（至少 16 字符，与后端 `auth.MIN_TOKEN_LENGTH=16` 同值）——**仓库里没有任何兜底口令字面量**（运行文件与历史计划片段都已涂掉，实测全仓 grep 为 0 命中），口令只活在 shell 环境（登记见规格 §13-17）。未设置/过短时的处置**按 `CI` 分两支**（F-7 整枝评审裁定，不再是"永远排除 + 退出 0"）：本地不设 `CI` → Playwright 打印一行原因并把 **admin project 整个从运行计划里去掉**，`--list` 显示 `Total: 26 tests in 3 files` 而不是 43/4——**看到 26 条 = 你没设口令，不是管理端已验过了**，退出码 0（跑 M4 的 app 用例不该被连坐）；**`CI=1` → 配置加载期直接抛错、非零退出**（实测退出码 1，错误行点名变量名与 16 字符下限），因为"少跑一整个 project 的绿"比红危险：忘记 export 的 CI 若仍报绿，就是把管理端整体没验过伪装成验收通过。
 > **运行前提（服务与库）**：e2e 后端 **8001**（本机 8000 是无关应用，禁止复用/kill），`playwright.config.ts` 的 webServer 自起自停；`backend/scripts/start_e2e.sh` **只重建 `zhongyi_e2e`**，绝不指向 `zhongyi_probe`/`zhongyi_scratch`/`zhongyi_test`/生产库；冷启动会重建 `zhongyi_e2e`（本机 bootstrap 实测秒级、一次 UI 同步 force 重建也是秒级；不硬编码秒数，上限由 `webServer.timeout` 兜底），全量 e2e 在一两分钟内跑完。浏览器 `PW_BROWSER_CHANNEL=chrome` 走系统 Chrome，不下载 Playwright 浏览器。
 > **运行前提（生产差异）**：生产建库/升级走 `backend/scripts/init_db.py`（`app/db/init.py::init_database`，2026-12-22 落地，issue #7 收口）：`CREATE EXTENSION IF NOT EXISTS vector` → `create_all`（只建缺表、**不 DROP**）→ `ensure_search_indexes`（幂等 `ALTER ... ADD COLUMN IF NOT EXISTS` 补 `herb.nature`、`pending_formula_name.decided_name` + 奇穴清理 + HNSW）→ 非 force `run_reindex`（四元组未变即复用）。重复执行幂等、不清数据；docker compose 的 backend 启动命令即 `python scripts/init_db.py && uvicorn ...`。dev 旧库同样由该幂等 DDL 自动补列，不再需要手工 `ALTER TABLE`；生产必须另设 `ADMIN_TOKEN`（≥16 字符，e2e 口令不构成任何生产凭据）；cookie 的 `secure=False` 是本地明文 http 的刻意选择，管理端公网暴露前必须补 Origin 校验与 TLS 并同轮翻 `True`（E2 族遗留）。
-> **诚实边界（与句内注记同源，逐项见规格 §13）**：反馈表 `answer_log`/👎、ETL 读判定回流建方、真实 BGE-M3 重建耗时、多进程部署咨询锁、`/chat/:sessionId` 仍公开、错误形状两处不一致面。筛选竞态**已对称收口**（F-4：`/admin/pending` 与 `/admin/logs` 各有一条自增序号陈旧响应守卫 + 一条"去掉守卫必翻红"的确定性单测；logs 另把与筛选无关的概览两发拆出循环，不再白跑）——但**不写成"全站已无竞态"**，其余页面本就不暴露该形状，见规格 §13-18。逐条偏差与裁决见 `docs/M4-裁决与遗留清单.md` 的 M5-A 段与规格 §12/§13/§15。
+> **诚实边界（与句内注记同源，逐项见规格 §13）**：反馈表 `answer_log`/👎、ETL 读判定回流建方、真实 BGE-M3 重建耗时、多进程部署咨询锁、`/chat/:sessionId` 仍公开、错误形状两处不一致面。筛选竞态**已对称收口**（F-4：`/admin/pending` 与 `/admin/logs` 各有一条自增序号陈旧响应守卫 + 一条"去掉守卫必翻红"的确定性单测；logs 另把与筛选无关的概览两发拆出循环，不再白跑）——但**不写成"全站已无竞态"**，其余页面本就不暴露该形状，见规格 §13-18。逐条偏差与裁决见 `docs/M4-裁决与遗留清单.md` 的 M5-A 段与规格 §12/§13/§15。（2026-12-22 补记：此段为 M5-A 交付时点口径；其中 `answer_log`/👎、真实 BGE-M3 重建耗时与拒答阈值、多进程咨询锁、陈旧响应守卫已分别由 `cd4114a` / `0685ab5` / `e058cb4` 收口，现状以 §6.5 注记①–⑦ 与 §10 为准。）
 
 ### 6.6 全局状态与异常（设计穷举）
 
@@ -558,15 +558,15 @@ formula_variant_pair(formula_id, variant_a, variant_b, pairing_method /*declared
 
 ---
 
-## 10. 待评审的未决项（E1 已定稿并移入 §5.6；余下两项**未定立场**）
+## 10. 待评审的未决项（E1、E3 已定稿并移入正文/代码；E2 部分收口，余下为产品边界决策）
 
-这两项都会改动架构或产品边界，需决策后才写入正文，故先只登记：
+> **2026-12-22 复审**：E3 已落代码并完成 BGE-M3 实测（见下表 E3）；E2 的技术侧（管理端鉴权、Origin 校验、cookie Secure、反馈表留痕）已在 M5-A 与 `cd4114a` 落地，剩余条目的共同属性是**产品/合规立场**（会话是否公开、症状文本保留与删除、风险人群拦截），不是缺实现。
 
 | # | 未决问题 | 为什么现在必须定 |
 |---|---|---|
 | ~~E1~~ | ~~**`formula` 四源建模**~~ | **已于 2026-10-28 定稿** → 见 §5.6（三层非对称模型）与 §7 D6/D7/D8；实测依据见附录 C |
-| E2 | **鉴权、隐私与合规边界**：`/api/admin/*` 与重建索引无鉴权；会话归属与外链可访问性未定义（`/chat/:sessionId` 无鉴权即病历公开）；症状文本属敏感个人信息，缺保留期限/删除/是否用于微调；A/F 类「辨证 + 定方 + 给克数」链路是否需要风险人群拦截与用户资质确认。**关联硬事实**：十八反/十九畏只见于 `text/倪海夏-汉唐中医方剂讲解.txt`，`distilled/` 内没有 → 一期做不了自动配伍审查，需写进「明确不做」 | 影响数据库 schema（user_id/session 归属）、部署拓扑与 §2 产品定位；后补等于重做 |
-| E3 | **检索评测集与可测验收**：M2「命中达标」、M3「demo 用例全通过」、D2「阈值用日志回归调参」原本都**不可测**。**已落地（2026-10-30）**：`backend/evals/retrieval_gold.jsonl` 99 条 / 13 类（方名、别名、加减方、现代名/古名药材、穴位、症状取穴、医案主诉、框架主题、方证条文、PIPELINE 两例、对抗/错字 7、拒答 11），自然键标注，`tests/db/test_retrieval_eval.py` 保证每条可解析。默认 `HashingEmbedder` 基线：确定性通道（方名/别名/古名/穴名）R@1=1.0；全量 88 条标注 R@1 0.839 / R@10 0.955 / MRR 0.929；拒答 11 条 exact_hits=0、top1 mean 0.183。**语义类与拒答阈值仍未达标**，等真实 BGE-M3 与 M3 策略校准。基线暴露的三处缺陷已修：穴位切片补「治症分类」标签（`chunk-2026.10.1`，症状取穴 R@10 0.667→1.000）、碎片穴名不再入索引（穴位库 352→346，4 条无法解析的标签计入 skipped）、CJK 查询空白归一（`桂枝 汤` 等价 `桂枝汤`）。繁体/错字仍未归一，登记为明确边界。 | RAG 系统唯一可靠的成功判据；构建成本低（30 例医案 + PIPELINE §6 样例可直接扩展） |
+| E2 | **鉴权、隐私与合规边界**：**已收口**：`/api/admin/*` 全部走 fail-closed 登录门（未配 `ADMIN_TOKEN` 503 `admin_disabled`，`test_admin_gate.py` 枚举受门端点）；写请求校验 Origin（`admin_origin_forbidden`）；`ADMIN_COOKIE_SECURE` 可配；反馈经 `answer_log` 留痕、删除会话保留反馈行而仅断开关联。**仍待产品定夺**：① `/chat/:sessionId` 无鉴权，拿到链接即可读该会话病历——是否要会话归属/口令；② 症状文本属敏感个人信息，保留期限、用户删除权、是否用于微调均未定义（现状仅支持 `DELETE /api/chat/{sid}` 删会话，`answer_log.query` 快照不随删）；③ A/F 类「辨证 + 定方 + 给克数」链路是否需要风险人群拦截与用户资质确认。**十八反/十九畏自动配伍审查**已写入 §2「明确不做」。 | 影响数据库 schema（user_id/session 归属）、部署拓扑与 §2 产品定位；后补等于重做 |
+| ~~E3~~ | ~~**检索评测集与可测验收**~~ | **已于 2026-12-22 复审收口**（实现 `e058cb4`，实测本轮复跑）→ 评测集 `backend/evals/retrieval_gold.jsonl` 99 条 / 13 类（自然键标注，`tests/db/test_retrieval_eval.py` 保证可解析）；**Hashing 基线**：确定性通道 R@1=1.0，全量 88 条 R@1 0.839 / R@10 0.955 / MRR 0.929，拒答 11 条 exact_hits=0、top1 mean 0.183。**BGE-M3 实测（2026-12-22，临时库从零重建 `chunks=1818`，`evals.run --embedder bge-m3`）**：88 条标注 **R@1 0.879 / R@5 0.932 / R@10 0.961 / MRR 0.941**；拒答 11 条 **exact_hits=0、top1 mean 0.454 / max 0.528**；拒答阈值按后端分档已落 `app/rag/gate.py`（hashing 0.30、bge-m3 **0.55**，下沿余量 0.022、上沿余量 0.034，单测 `tests/unit/test_rag_gate.py`）。**仍存边界**：BGE-M3 下 `acupoint_symptom` 语义取穴 R@1 0.094 / R@10 0.677、`pipeline_sample` R@10 0.583（短板在短标签切片「治症：腰背痛」与口语问法「腰酸背痛」的语义缺口，且三路合并在通道优先级上 vector 恒排在 literal 之前）；繁体/错字仍未归一。此两项登记为后续检索优化项，不阻塞上线。 | 已不再阻塞；分数阈值与模型绑定，换模型必须用本评测集重测，不得沿用 |
 
 ---
 
