@@ -375,6 +375,7 @@ test("归并即时生效：审核后的别名能在四大库检索里精确命�
   await row.getByRole("searchbox", { name: "检索" }).fill(target.canonical_name);
   await row.getByRole("button", { name: `选择 ${target.canonical_name}` }).click();
   await expect(row.getByText(`目标：${target.canonical_name}`, { exact: true })).toBeVisible();
+  await row.getByLabel("判定依据（可选，最多 500 字）").fill("e2e 归并依据：源文同名候选");
   // 成功播报（"已记录判定。"）只活一次提交：onChanged 让队列重取、PendingTable 整棵
   // 卸载重挂、message 归零——真网络时序下断这条瞬时态必竞态。断言换成**可持久验证**的
   // 三件套：UI 触发的那次 POST 响应（waitForResponse，不发自己的请求）、队列状态迁移、
@@ -385,6 +386,7 @@ test("归并即时生效：审核后的别名能在四大库检索里精确命�
   const decision = await (await decisionResponse).json();
   expect(decision.item.decision).toBe("merged");
   expect(decision.item.decided_by).toBe("admin");
+  expect(decision.item.decision_note).toBe("e2e 归并依据：源文同名候选");
   expect(decision.alias_created, "新候选第一次归并应真的插入别名行").toBe(true);
   // 队列刷新：该候选离开 pending 视图（默认筛选下不再出现）。锚主行 testid。
   await expect(
@@ -409,6 +411,8 @@ test("归并即时生效：审核后的别名能在四大库检索里精确命�
   await expect(decidedRow).toHaveCount(1);
   await expect(decidedRow).toContainText("merged");
   await expect(table.getByText("判定留痕：")).not.toHaveCount(0);
+  await expect(table.getByRole("row").filter({ hasText: "判定留痕：" })
+    .last()).toContainText("依据：e2e 归并依据：源文同名候选");
 
   // 规格 §14-4 的核心证明：归并后**不重建索引**，精确通道（直查 formula_alias）就能命中。
   const hits = await (await request.post("/api/search", {
@@ -558,6 +562,8 @@ test("管理端无障碍 /admin/pending（含已判定行与判定留痕行）",
   // 判定筛选切到"已归并（merged）"：屏上是已判定行 + colSpan 留痕行。
   await page.getByRole("combobox", { name: "按判定筛选" }).selectOption("merged");
   await expect(table.getByText("判定留痕：")).not.toHaveCount(0);
+  await expect(table.getByRole("row").filter({ hasText: "判定留痕：" })
+    .last()).toContainText("依据：e2e 归并依据：源文同名候选");
   // 留痕行形状证据（读属性，不是断列表顺序）：次级行的 td 跨全部 7 列。
   expect(await table.getByText("判定留痕：").first().evaluate(
     (el) => (el as HTMLTableCellElement).colSpan,

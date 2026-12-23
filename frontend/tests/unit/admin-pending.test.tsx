@@ -17,7 +17,7 @@ import { server } from "../msw/server";
 const item: PendingItem = {
   id: 1, raw_name: "甲", doc: "03-金匮/方剂库.md", source_row_no: 12, suggested_parent: null,
   confidence: 0.4, evidence_text: "出自《金匮》…", reason: "multi_name_row",
-  decision: "pending", decided_by: null, decided_at: null, decided_name: null,
+  decision: "pending", decided_by: null, decided_at: null, decided_name: null, decision_note: null,
 };
 /** 指针 §1（R-M5-2 / §13-8 搬迁）：合成格显示与复制的都是这一串，逐字无装饰字符。 */
 const PATH = "03-金匮/方剂库.md#12";
@@ -117,7 +117,7 @@ describe("PendingTable 三个判定动作", () => {
     server.use(http.post("/api/admin/pending/1/decision", () => {
       posts += 1;
       return HttpResponse.json(decisionResponse(
-        { decision: "merged", decided_by: "admin", decided_at: "x", decided_name: null }, true));
+        { decision: "merged", decided_by: "admin", decided_at: "x", decided_name: null, decision_note: null }, true));
     }));
     render(<PendingTable items={[item]} total={1} onChanged={() => {}} />);
     await user.click(screen.getByRole("button", { name: "归并到既有方" }));
@@ -313,7 +313,7 @@ describe("PendingTable 三个判定动作", () => {
     server.use(
       http.post("/api/search", () => HttpResponse.json(searchResponse)),
       http.post("/api/admin/pending/1/decision", () => HttpResponse.json(decisionResponse(
-        { decision: "merged", decided_by: "admin", decided_at: "x", decided_name: null }, false))),
+        { decision: "merged", decided_by: "admin", decided_at: "x", decided_name: null, decision_note: null }, false))),
     );
     render(<PendingTable items={[item]} total={1} onChanged={() => {}} />);
     await user.click(screen.getByRole("button", { name: "归并到既有方" }));
@@ -335,7 +335,7 @@ describe("PendingTable 三个判定动作", () => {
     server.use(
       http.post("/api/search", () => HttpResponse.json(searchResponse)),
       http.post("/api/admin/pending/1/decision", () => HttpResponse.json(decisionResponse(
-        { decision: "merged", decided_by: "admin", decided_at: "x", decided_name: null }, true))),
+        { decision: "merged", decided_by: "admin", decided_at: "x", decided_name: null, decision_note: null }, true))),
     );
     render(<PendingTable items={[item]} total={1} onChanged={() => {}} />);
     await user.click(screen.getByRole("button", { name: "归并到既有方" }));
@@ -389,7 +389,7 @@ describe("PendingTable 三个判定动作", () => {
     const shown = new Date(decidedAt).toLocaleString("zh-CN");
     render(<PendingTable items={[
       item, // pending：decided_by/decided_at 皆为 null
-      { ...item, id: 2, decision: "merged", decided_by: "admin", decided_at: decidedAt, decided_name: null },
+      { ...item, id: 2, decision: "merged", decided_by: "admin", decided_at: decidedAt, decided_name: null, decision_note: null },
     ]} total={2} onChanged={() => {}} />);
 
     // 已判定行：留痕次级行同时给出"谁判的"(admin) 和"何时判的"(M4 本地化口径 toLocaleString("zh-CN"))。
@@ -401,6 +401,29 @@ describe("PendingTable 三个判定动作", () => {
     expect(within(pendingRow!).queryByText("admin")).not.toBeInTheDocument();
     expect(within(pendingRow!).queryByText(shown)).not.toBeInTheDocument();
     expect(within(pendingRow!).queryByText(/判定留痕/)).not.toBeInTheDocument();
+  });
+
+  it("判定依据：留痕行显示依据；表单填写 note 时随请求发送，留空不发 note 键", async () => {
+    const user = userEvent.setup();
+    const bodies: Record<string, unknown>[] = [];
+    server.use(http.post("/api/admin/pending/1/decision", async ({ request }) => {
+      bodies.push(await request.json() as Record<string, unknown>);
+      return HttpResponse.json(decisionResponse(
+        { decision: "noise", decided_by: "admin", decided_at: "x", decision_note: "重复候选" }, null));
+    }));
+    render(<PendingTable items={[item]} total={1} onChanged={() => {}} />);
+    await user.click(screen.getByRole("button", { name: "判为噪声" }));
+    await user.type(screen.getByLabelText("判定依据（可选，最多 500 字）"), "  重复候选  ");
+    await user.click(screen.getByRole("button", { name: "确认判噪声" }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toEqual({ action: "noise", note: "重复候选" });
+
+    // 留痕行展示已判定的依据（文本节点）。
+    render(<PendingTable items={[
+      { ...item, id: 2, decision: "noise", decided_by: "admin", decided_at: "2026-01-02T03:04:05Z",
+        decision_note: "重复候选" },
+    ]} total={1} onChanged={() => {}} />);
+    expect(screen.getByText("重复候选")).toBeInTheDocument();
   });
 });
 
@@ -644,7 +667,7 @@ describe("候选方名审核页", () => {
     // 两条筛选各返回**只有 own 一行**的队列，让"屏上是哪张列表"可由候选名逐字判别。
     const mergedRow: PendingItem = {
       ...item, id: 2, raw_name: "乙", decision: "merged",
-      decided_by: "admin", decided_at: "2026-01-02T03:04:05Z", decided_name: null,
+      decided_by: "admin", decided_at: "2026-01-02T03:04:05Z", decided_name: null, decision_note: null,
     };
     const urls: string[] = [];
     let releaseStale!: () => void;   // 第一条（pending）：故意让它后落地

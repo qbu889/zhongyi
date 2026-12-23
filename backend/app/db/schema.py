@@ -19,6 +19,8 @@ IDEMPOTENT_DDL = (
     "ALTER TABLE acupoint_symptom ADD COLUMN IF NOT EXISTS excerpt TEXT NOT NULL DEFAULT ''",
     # M5-A「确认为独立方」登记列；dev 库此前靠手工 ALTER（PRD 行 453），纳入幂等路径供生产建库/升级。
     "ALTER TABLE pending_formula_name ADD COLUMN IF NOT EXISTS decided_name TEXT",
+    # 2026-12-24：候选判定依据持久化（此前 note 端点接受但不落库）。
+    "ALTER TABLE pending_formula_name ADD COLUMN IF NOT EXISTS decision_note TEXT",
     # 奇穴 meridian=NULL 会让 UNIQUE(name, meridian) 在 ON CONFLICT 下永不命中，重复 reindex
     # 曾把 11 个奇穴插成重复行（2026-12-22 实测）。先清理历史重复（含其症状行），再规范为空串。
     """DELETE FROM acupoint_symptom s USING acupoint a, acupoint b

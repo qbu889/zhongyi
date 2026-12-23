@@ -11,7 +11,18 @@ import type { SearchHit } from "@/lib/types";
 
 /** 行内展开的草稿（指针 §4：不开弹窗，沿用 M4 侧栏确认风格）。三动作各自渲染一种表单；
  * 噪声那一路没有输入项，"展开面板 + 再按一次确认"就是它的二次确认。 */
-type Draft = { mode: "merge" | "new" | "noise"; target?: SearchHit; name: string };
+type Draft = { mode: "merge" | "new" | "noise"; target?: SearchHit; name: string; note: string };
+
+/** 判定依据输入框id按行隔离（同一时刻只展开一行面板，但 id 仍需唯一）。 */
+const noteId = (id: number) => `note-${id}`;
+const noteField = (rowId: number, note: string, onChange: (value: string) => void) => (
+  <>
+    <label className="block text-xs" htmlFor={noteId(rowId)}>判定依据（可选，最多 500 字）</label>
+    <textarea id={noteId(rowId)} value={note} maxLength={500} rows={2}
+      className="w-64 rounded border border-line px-2 py-1 text-sm"
+      onChange={(event) => onChange(event.target.value)} />
+  </>
+);
 
 /** 指针 §1（R-M5-2 / §13-8 搬迁到此）：源文件与行号合成**一格**显示 `路径#行号`。
  * 行号缺失（`source_row_no` 可空）时只给路径——悬空的 `#` 是让维护者去找不存在的行号。 */
@@ -142,13 +153,13 @@ export function PendingTable({ items, total, onChanged }: {
                   <td className="py-1">
                     <div className="flex flex-wrap gap-2">
                       <button type="button" className="text-cinnabar underline" disabled={busy}
-                        onClick={() => setDraft({ id: row.id, value: { mode: "merge", name: "" } })}>
+                        onClick={() => setDraft({ id: row.id, value: { mode: "merge", name: "", note: "" } })}>
                         归并到既有方</button>
                       <button type="button" className="text-cinnabar underline" disabled={busy}
-                        onClick={() => setDraft({ id: row.id, value: { mode: "new", name: "" } })}>
+                        onClick={() => setDraft({ id: row.id, value: { mode: "new", name: "", note: "" } })}>
                         确认为独立方</button>
                       <button type="button" className="text-cinnabar underline" disabled={busy}
-                        onClick={() => setDraft({ id: row.id, value: { mode: "noise", name: "" } })}>
+                        onClick={() => setDraft({ id: row.id, value: { mode: "noise", name: "", note: "" } })}>
                         判为噪声</button>
                     </div>
                     {/* F-2（§9:123）：在途状态面 = 禁用 + 原因。展开面板即被提交的那一行的面板，
@@ -171,9 +182,13 @@ export function PendingTable({ items, total, onChanged }: {
                           归并立即写入 formula_alias（kind=人工归并），精确通道随之生效。
                           归并按「候选方名 + 源文件」移动人工归并别名：同名同文件的另一条候选行会被这次判定改写。
                         </p>
+                        {noteField(row.id, open.note, (note) => setDraft({ id: row.id, value: { ...open, note } }))}
                         <button type="button" disabled={!open.target || busy}
                           className="rounded bg-cinnabar px-2 py-1 text-xs text-paper disabled:opacity-50"
-                          onClick={() => submit(row.id, { action: "merged", target_formula_id: open.target?.ref_id })}>
+                          onClick={() => submit(row.id, {
+                            action: "merged", target_formula_id: open.target?.ref_id,
+                            ...(open.note.trim() ? { note: open.note.trim() } : {}),
+                          })}>
                           确认归并</button>
                       </div>
                     )}
@@ -185,9 +200,13 @@ export function PendingTable({ items, total, onChanged }: {
                         <input id={`name-${row.id}`} value={open.name}
                           className="w-40 rounded border border-line px-2 py-1 text-sm"
                           onChange={(event) => setDraft({ id: row.id, value: { ...open, name: event.target.value } })} />
+                        {noteField(row.id, open.note, (note) => setDraft({ id: row.id, value: { ...open, note } }))}
                         <button type="button" disabled={!open.name.trim() || busy}
                           className="block rounded bg-cinnabar px-2 py-1 text-xs text-paper disabled:opacity-50"
-                          onClick={() => submit(row.id, { action: "confirmed_new", name: open.name.trim() })}>
+                          onClick={() => submit(row.id, {
+                            action: "confirmed_new", name: open.name.trim(),
+                            ...(open.note.trim() ? { note: open.note.trim() } : {}),
+                          })}>
                           登记判定</button>
                       </div>
                     )}
@@ -195,9 +214,13 @@ export function PendingTable({ items, total, onChanged }: {
                       <div className="mt-2 space-y-1 text-xs">
                         {/* 展开面板本身是第一击，"确认判噪声"是第二击——两击之间不发请求。 */}
                         <p className="text-ink/70">判噪声只把这一行标记为 noise：不删语料、不建方、不建别名。</p>
+                        {noteField(row.id, open.note, (note) => setDraft({ id: row.id, value: { ...open, note } }))}
                         <button type="button" disabled={busy}
                           className="rounded border border-cinnabar px-2 py-1 text-cinnabar disabled:opacity-50"
-                          onClick={() => submit(row.id, { action: "noise" })}>确认判噪声</button>
+                          onClick={() => submit(row.id, {
+                            action: "noise",
+                            ...(open.note.trim() ? { note: open.note.trim() } : {}),
+                          })}>确认判噪声</button>
                       </div>
                     )}
                   </td>
@@ -209,7 +232,7 @@ export function PendingTable({ items, total, onChanged }: {
                 {decided && (
                   <tr className="border-b border-line/60 align-top">
                     <td className="py-1 pr-2 text-xs text-ink/70" colSpan={HEADERS.length}>
-                      判定留痕：<span>{row.decided_by ?? "—"}</span> · <span>{row.decided_at ? new Date(row.decided_at).toLocaleString("zh-CN") : "—"}</span>
+                      判定留痕：<span>{row.decided_by ?? "—"}</span> · <span>{row.decided_at ? new Date(row.decided_at).toLocaleString("zh-CN") : "—"}</span> · 依据：<span>{row.decision_note ?? "—"}</span>
                     </td>
                   </tr>
                 )}

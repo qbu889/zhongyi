@@ -26,6 +26,7 @@ class PendingItem(BaseModel):
     decided_by: str | None
     decided_at: datetime | None
     decided_name: str | None
+    decision_note: str | None
 
 
 class PendingListResponse(BaseModel):
@@ -41,7 +42,8 @@ def _pending_item(row: PendingFormulaName) -> PendingItem:
         source_row_no=row.source_row_no, suggested_parent=row.suggested_parent,
         confidence=row.confidence, evidence_text=row.evidence_text,
         reason=row.reason, decision=row.decision, decided_by=row.decided_by,
-        decided_at=row.decided_at, decided_name=row.decided_name)
+        decided_at=row.decided_at, decided_name=row.decided_name,
+        decision_note=row.decision_note)
 
 
 PENDING_LIMIT_MIN = 1
@@ -159,8 +161,9 @@ def decide_pending(
     登记边界（轮 2 收编）：`target_formula_id` 从参数层类型校验（`int | None`）移进端点，
     因为未选中的下拉框最自然的取值是 `""`，防御必须在后端，不能指望还没写的 T13 记得不发空串。
 
-    `note` **本轮不落库**：M5-A 的 `pending_formula_name` 没有对应列（规格 §4 只要求端点
-    接受该字段）。收到后按原样丢弃，不做任何持久化，也不回填进响应。
+    `note` 三种动作均可选填，去首尾空白后为空视为未填；不超过 500 字，落库到
+    `pending_formula_name.decision_note` 并随响应返回（改判时覆盖为新值；不填则清空，
+    避免旧依据挂在新判定上）。
     """
     if body.action not in DECISION_ACTIONS:
         raise _invalid_payload(
@@ -195,6 +198,7 @@ def decide_pending(
     # 改判后留着旧值会让响应自相矛盾（decision=merged 却带着一个方名），
     # T13 会把两者并列渲染成 `merged：手定方名`。
     row.decided_name = body.name.strip() if body.action == "confirmed_new" else None
+    row.decision_note = (body.note or "").strip() or None
 
     alias_created: bool | None = None
     if target is not None:

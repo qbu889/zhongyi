@@ -73,7 +73,7 @@ export interface PendingItem {
   id: number; raw_name: string; doc: string; source_row_no: number | null;
   suggested_parent: string | null; confidence: number | null; evidence_text: string | null;
   reason: string | null; decision: string; decided_by: string | null;
-  decided_at: string | null; decided_name: string | null;
+  decided_at: string | null; decided_name: string | null; decision_note: string | null;
 }
 /** limit 是后端钳制到 [1,200] 后的实际生效值（list_pending 的 docstring）。 */
 export interface PendingList { total: number; limit: number; offset: number; items: PendingItem[] }

@@ -239,6 +239,8 @@ class PendingFormulaName(Base):
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # 人工判定「确认为独立方」时填的规范名。M5-A 只登记，不据此建方（ETL 回流留后）。
     decided_name: Mapped[str | None] = mapped_column(Text)
+    # 人工判定依据（三种动作都可填，最多 500 字；2026-12-24 起持久化，重跑 reindex 不覆盖）。
+    decision_note: Mapped[str | None] = mapped_column(Text)
 
 
 class IndexVersion(Base):

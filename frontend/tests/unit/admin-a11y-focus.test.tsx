@@ -14,7 +14,7 @@ import { server } from "../msw/server";
 const pendingItem: PendingItem = {
   id: 1, raw_name: "甲", doc: "03-金匮/方剂库.md", source_row_no: 12, suggested_parent: null,
   confidence: 0.4, evidence_text: "出自《金匮》…", reason: "multi_name_row",
-  decision: "pending", decided_by: null, decided_at: null, decided_name: null,
+  decision: "pending", decided_by: null, decided_at: null, decided_name: null, decision_note: null,
 };
 
 const preview: ReindexPreview = {

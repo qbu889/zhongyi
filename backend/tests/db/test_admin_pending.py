@@ -24,9 +24,10 @@ def test_pending_list_fields_and_total(admin_client, queued):
     first = body["items"][0]
     for key in ("id", "raw_name", "doc", "source_row_no", "suggested_parent", "confidence",
                 "evidence_text", "reason", "decision", "decided_by", "decided_at",
-                "decided_name"):
+                "decided_name", "decision_note"):
         assert key in first, key
     assert first["decision"] == "pending" and first["decided_name"] is None
+    assert first["decision_note"] is None
 
 
 def test_filter_by_reason(admin_client, queued):
@@ -72,11 +73,13 @@ def test_merged_writes_audit_trail_and_alias(admin_client, db_session, queued):
 
     target = _merge_target(db_session)
     res = admin_client.post(f"/api/admin/pending/{queued[0].id}/decision",
-                            json={"action": "merged", "target_formula_id": target.id})
+                            json={"action": "merged", "target_formula_id": target.id,
+                                  "note": "  源文写作甲，四库无此方  "})
     assert res.status_code == 200, res.text
     body = res.json()
     assert body["item"]["decision"] == "merged"
     assert body["item"]["decided_by"] == "admin"
+    assert body["item"]["decision_note"] == "源文写作甲，四库无此方"
     assert body["item"]["decided_at"] is not None
     assert body["alias_created"] is True
     alias = db_session.query(FormulaAlias).filter_by(name="甲").one()
@@ -202,7 +205,8 @@ def test_human_decision_on_etl_row_survives_full_reindex(admin_client, db_sessio
     # 走真实 HTTP 面提交归并（不是直接写 ORM），目标方用库里新建的方。
     target = _merge_target(db_session)
     res = admin_client.post(f"/api/admin/pending/{pending_id}/decision",
-                            json={"action": "merged", "target_formula_id": target.id})
+                            json={"action": "merged", "target_formula_id": target.id,
+                                  "note": "重跑不应抹掉的依据"})
     assert res.status_code == 200, res.text
     assert res.json()["alias_created"] is True
 
@@ -214,6 +218,7 @@ def test_human_decision_on_etl_row_survives_full_reindex(admin_client, db_sessio
     row = db_session.get(PendingFormulaName, pending_id)
     assert (row.decision, row.decided_by) == ("merged", "admin")
     assert row.decided_at is not None
+    assert row.decision_note == "重跑不应抹掉的依据"
     human_alias = db_session.scalar(
         select(FormulaAlias).where(FormulaAlias.formula_id == target.id,
                                    FormulaAlias.name == raw_name,
@@ -306,6 +311,49 @@ def test_relabel_after_confirmed_new_clears_decided_name(admin_client, db_sessio
                                  json={"action": "noise"})
     assert to_noise.json()["item"]["decision"] == "noise"
     assert to_noise.json()["item"]["decided_name"] is None
+
+
+def test_decision_note_persists_and_clears_when_switching_without_note(
+        admin_client, db_session, queued):
+    from app.db.models import PendingFormulaName
+    target = _merge_target(db_session)
+    row_id = queued[0].id
+    res = admin_client.post(f"/api/admin/pending/{row_id}/decision",
+                            json={"action": "merged", "target_formula_id": target.id,
+                                  "note": "依据甲"})
+    assert res.status_code == 200, res.text
+    assert res.json()["item"]["decision_note"] == "依据甲"
+    listed = admin_client.get("/api/admin/pending?decision=merged").json()["items"]
+    assert [i["decision_note"] for i in listed if i["id"] == row_id] == ["依据甲"]
+    db_session.expire_all()
+    assert db_session.get(PendingFormulaName, row_id).decision_note == "依据甲"
+
+    # 改判为噪声且不填 note：旧依据不得挂在新判定上
+    res = admin_client.post(f"/api/admin/pending/{row_id}/decision", json={"action": "noise"})
+    assert res.status_code == 200
+    assert res.json()["item"]["decision_note"] is None
+    db_session.expire_all()
+    assert db_session.get(PendingFormulaName, row_id).decision_note is None
+    # 纯空白视同未填；超长仍走 422
+    res = admin_client.post(f"/api/admin/pending/{row_id}/decision",
+                            json={"action": "noise", "note": "   "})
+    assert res.status_code == 200 and res.json()["item"]["decision_note"] is None
+    bad = admin_client.post(f"/api/admin/pending/{row_id}/decision",
+                            json={"action": "noise", "note": "注" * 501})
+    assert bad.status_code == 422
+
+
+def test_decision_note_column_is_created_by_idempotent_ddl(db_session):
+    """旧库升级路径：IDEMPOTENT_DDL 必须补出 decision_note（重复执行幂等）。"""
+    from sqlalchemy import text
+    from app.db.schema import IDEMPOTENT_DDL
+    for stmt in IDEMPOTENT_DDL:
+        db_session.execute(text(stmt))
+    db_session.commit()
+    cols = {r[0] for r in db_session.execute(text(
+        "SELECT column_name FROM information_schema.columns "
+        "WHERE table_name = 'pending_formula_name'"))}
+    assert "decision_note" in cols
 
 
 def test_decision_422_detail_is_a_code_message_object(admin_client, queued):
