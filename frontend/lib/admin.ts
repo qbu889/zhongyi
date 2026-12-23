@@ -119,8 +119,10 @@ export interface ReindexPreview {
 }
 
 /* —— 问答日志（GET /logs/summary /logs/refusals /logs）。回显钳制后的 window_days/limit/offset —— */
+export interface IntentCount { intent: string; count: number }
 export interface LogsSummary {
   queries_total: number; queries_recent: number; refusal_rate: number; avg_hit_count: number;
+  intent_distribution: IntentCount[];
   window_days: number;
 }
 export interface RefusalRow { query: string; count: number; top_score_max: number | null }
@@ -128,6 +130,7 @@ export interface RefusalList { window_days: number; limit: number; items: Refusa
 export interface LogItem {
   id: number; created_at: string | null; session_id: number | null; query: string;
   intent: string; refused: boolean; top_score: number | null; hit_count: number;
+  vote: string | null;
 }
 export interface LogList { total: number; limit: number; offset: number; items: LogItem[] }
 

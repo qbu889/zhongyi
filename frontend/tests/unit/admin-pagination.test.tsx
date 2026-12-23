@@ -20,7 +20,7 @@ const pendingItem: PendingItem = {
 
 const logItem: LogItem = {
   id: 1, created_at: "2026-12-22T10:00:00+08:00", session_id: null, query: "桂枝汤",
-  intent: "B", refused: false, top_score: 1, hit_count: 3,
+  intent: "B", refused: false, top_score: 1, hit_count: 3, vote: null,
 };
 
 describe("候选队列分页（issue #12）", () => {
@@ -69,7 +69,8 @@ describe("日志明细 refused 筛选与分页（issue #12）", () => {
     const logUrls: string[] = [];
     server.use(
       http.get("/api/admin/logs/summary", () => HttpResponse.json(
-        { queries_total: 120, queries_recent: 120, refusal_rate: 0.2, avg_hit_count: 2, window_days: 7 })),
+        { queries_total: 120, queries_recent: 120, refusal_rate: 0.2, avg_hit_count: 2,
+          intent_distribution: [], window_days: 7 })),
       http.get("/api/admin/logs/refusals", () => HttpResponse.json(
         { window_days: 7, limit: 50, items: [] })),
       http.get("/api/admin/logs", ({ request }) => {

@@ -43,6 +43,10 @@ IDEMPOTENT_DDL = (
         CONSTRAINT answer_log_message_id_key UNIQUE (message_id)
     )""",
     "CREATE INDEX IF NOT EXISTS ix_answer_log_vote ON answer_log (vote)",
+    # E2 收尾（2026-12-24）：feedback 行关联 qa_log，日志看板可标出 👎/👍。
+    "ALTER TABLE answer_log ADD COLUMN IF NOT EXISTS qa_log_id INTEGER "
+    "REFERENCES qa_log(id) ON DELETE SET NULL",
+    "CREATE INDEX IF NOT EXISTS ix_answer_log_qa_log_id ON answer_log (qa_log_id)",
     # E2-①（2026-12-23）：会话 URL 用不透明 token（capability URL），不再暴露可枚举的数字 id。
     # 旧库先补列并回填随机值，再收紧 NOT NULL + 唯一索引。
     "ALTER TABLE chat_session ADD COLUMN IF NOT EXISTS token TEXT",

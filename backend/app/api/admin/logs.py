@@ -46,9 +46,16 @@ def logs_summary(
         .where(QaLog.created_at >= since)).one()
     recent = recent or 0
     refused = refused or 0
+    # 分类分布（近 N 日）：按意图分组计数，次数降序、同意图按 A–F 升序。
+    dist_rows = session.execute(
+        select(QaLog.intent, func.count())
+        .where(QaLog.created_at >= since)
+        .group_by(QaLog.intent)
+        .order_by(func.count().desc(), QaLog.intent.asc())).all()
     return {"queries_total": total, "queries_recent": recent,
             "refusal_rate": round(refused / recent, 4) if recent else 0.0,
             "avg_hit_count": round(float(avg_hits or 0), 2),
+            "intent_distribution": [{"intent": i, "count": c} for i, c in dist_rows],
             "window_days": window_days}
 
 
@@ -101,12 +108,19 @@ def list_logs(
     if refused is not None:
         stmt = stmt.where(QaLog.refused.is_(refused))
     total = session.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-    rows = list(session.scalars(stmt.order_by(QaLog.id.desc()).limit(limit).offset(offset)))
+    # 左连 answer_log：新反馈通过 qa_log_id 精确对应到日志行（旧反馈无关联时为 None）。
+    feedback_vote = (
+        select(AnswerLog.vote).where(AnswerLog.qa_log_id == QaLog.id)
+        .order_by(AnswerLog.id.desc()).limit(1).scalar_subquery())
+    rows = session.execute(
+        stmt.add_columns(feedback_vote)
+        .order_by(QaLog.id.desc()).limit(limit).offset(offset)).all()
     return {"total": total, "limit": limit, "offset": offset, "items": [
         {"id": r.id, "created_at": r.created_at.isoformat() if r.created_at else None,
          "session_id": r.session_id, "query": r.query, "intent": r.intent,
-         "refused": r.refused, "top_score": r.top_score, "hit_count": r.hit_count}
-        for r in rows]}
+         "refused": r.refused, "top_score": r.top_score, "hit_count": r.hit_count,
+         "vote": vote}
+        for r, vote in rows]}
 
 
 # —— FR-15 反馈（answer_log）：👎 bad case 列表（规格 §8 日志看板配套）——

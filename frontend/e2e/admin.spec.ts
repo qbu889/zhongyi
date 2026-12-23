@@ -179,7 +179,7 @@ function formatRefusalRate(rate: number): string {
   return `${Math.round(pct)}%`;
 }
 
-test("问答日志页：四卡数字来自响应本身，含拒答榜、明细表与隐私提示", async ({ page, request }) => {
+test("问答日志页：五卡数字来自响应本身，含拒答榜、明细表与隐私提示", async ({ page, request }) => {
   // —— 整枝评审 F-5：本用例**自带数据**。改前的形状在单跑 `--project=admin` 时不可能失败：
   // `scripts/e2e_bootstrap.py` 不种 `qa_log`，全仓唯一写它的路径是 `app/rag/service.py:100`
   // （= app project 的 chat 用例），所以只跑 admin 时 `qa_log` 是空表，下面两处 `if` 双双落到
@@ -208,7 +208,7 @@ test("问答日志页：四卡数字来自响应本身，含拒答榜、明细�
   // 四张卡的数字一律与 /logs/summary 响应逐一对齐（指针 §2：组件不自数、不自算）。
   const summary = await (await page.request.get("/api/admin/logs/summary?window_days=7")).json();
   const cards = dash.getByRole("list", { name: "概览指标" }).getByRole("listitem");
-  await expect(cards).toHaveCount(4);
+  await expect(cards).toHaveCount(5);
   const cardTexts = await cards.allInnerTexts();
   expect(cardTexts[0]).toContain("累计提问");
   expect(cardTexts[0]).toContain(String(summary.queries_total));
@@ -218,6 +218,8 @@ test("问答日志页：四卡数字来自响应本身，含拒答榜、明细�
   expect(cardTexts[2]).toContain(formatRefusalRate(summary.refusal_rate));
   expect(cardTexts[3]).toContain("平均命中");
   expect(cardTexts[3]).toContain(String(summary.avg_hit_count));
+  expect(cardTexts[4]).toContain("分类分布");
+  expect(cardTexts[4]).toContain(String(summary.window_days));
 
   // —— 拒答榜：有数据那一支（`else` 兜底支已随 F-5 删除，条数取响应真实值）——
   const refusals = await (await page.request.get("/api/admin/logs/refusals?window_days=7")).json();
@@ -247,14 +249,15 @@ test("问答日志页：四卡数字来自响应本身，含拒答榜、明细�
   await expect(detailTable.getByRole("row")).toHaveCount(logs.items.length + 1);
   for (const [index, item] of logs.items.entries()) {
     const cells = detailTable.getByRole("row").nth(index + 1).getByRole("cell");
-    await expect(cells).toHaveCount(6);
-    // 逐条对到单元格：意图 / 是否拒答 / 最高分 / 命中数 / 提问原文（时间列只验"渲染了"，
+    await expect(cells).toHaveCount(7);
+    // 逐条对到单元格：意图 / 是否拒答 / 最高分 / 命中数 / 反馈标记 / 提问原文（时间列只验"渲染了"，
     // 它走 toLocaleString("zh-CN")，逐字对会把本地化口径写进 e2e 契约）。
     await expect(cells.nth(1)).toHaveText(item.intent);
     await expect(cells.nth(2)).toHaveText(item.refused ? "是" : "否");
     await expect(cells.nth(3)).toHaveText(item.top_score === null ? "—" : String(item.top_score));
     await expect(cells.nth(4)).toHaveText(String(item.hit_count));
-    await expect(cells.nth(5)).toHaveText(item.query);
+    await expect(cells.nth(5)).toHaveText(item.vote === "down" ? "👎" : item.vote === "up" ? "👍" : "—");
+    await expect(cells.nth(6)).toHaveText(item.query);
     await expect(cells.nth(0)).not.toHaveText("");
   }
   // 种子的明细行本身必须在屏上（这一句把"自带数据"闭合到具体那一行，而不是任意一行）。

@@ -103,6 +103,9 @@ def test_summary_aggregates(admin_client, logged):
     assert body["queries_recent"] == 5
     assert body["refusal_rate"] == pytest.approx(3 / 5)
     assert body["avg_hit_count"] == pytest.approx((10 + 8 + 0 + 1 + 0) / 5)
+    # 分类分布（近 N 日）：次数降序，同意图按字母升序。
+    assert body["intent_distribution"] == [
+        {"intent": "F", "count": 3}, {"intent": "B", "count": 2}]
 
 
 def test_refusals_ranked_by_frequency_only(admin_client, logged):
@@ -132,7 +135,7 @@ def test_logs_filter_and_paging(admin_client, logged):
     by_intent = admin_client.get("/api/admin/logs?intent=B").json()
     assert by_intent["total"] == 2
     assert {"query", "intent", "refused", "top_score", "hit_count", "created_at",
-            "session_id", "id"} <= set(by_intent["items"][0])
+            "session_id", "id", "vote"} <= set(by_intent["items"][0])
 
 
 def test_window_days_clamped_not_rejected(admin_client, logged):

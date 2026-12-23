@@ -90,6 +90,35 @@ def test_delete_session_keeps_feedback_row_with_null_refs(db_session, make_clien
     assert row.message_id is None and row.session_id is None
 
 
+def test_feedback_links_qa_log_and_admin_logs_show_vote(db_session, admin_client):
+    """E2 收尾：反馈行按 session+query 关联 qa_log，日志明细带出 vote（👎 标记列）。"""
+    from app.db.models import QaLog
+    client = admin_client
+    chat = ChatSession()
+    db_session.add(chat); db_session.flush()
+    q = ChatMessage(session_id=chat.id, role="user", content={"text": "桂枝汤"})
+    a = ChatMessage(session_id=chat.id, role="assistant", content={
+        "intent": "B", "status": "answered", "headline": "桂枝汤", "sections": [], "citations": []})
+    db_session.add_all([q, a]); db_session.flush()
+    qa = QaLog(session_id=chat.id, query="桂枝汤", intent="B", refused=False,
+               top_score=1.0, hit_count=2)
+    db_session.add(qa); db_session.commit()
+    res = client.post(f"/api/chat/{chat.token}/messages/{a.id}/feedback", json={"vote": "down"})
+    assert res.status_code == 200, res.text
+    row = db_session.query(AnswerLog).filter_by(message_id=a.id).one()
+    assert row.qa_log_id == qa.id
+    items = client.get("/api/admin/logs?limit=200").json()["items"]
+    matched = [i for i in items if i["id"] == qa.id]
+    assert matched and matched[0]["vote"] == "down"
+    # 改判与删会话后关联仍在（QA 日志行按保留期保留，删除会话仅清 session_id）
+    assert client.post(f"/api/chat/{chat.token}/messages/{a.id}/feedback",
+                       json={"vote": "up"}).status_code == 200
+    assert client.delete(f"/api/chat/{chat.token}").status_code == 204
+    items = client.get("/api/admin/logs?limit=200").json()["items"]
+    matched = [i for i in items if i["id"] == qa.id]
+    assert matched and matched[0]["vote"] == "up"
+
+
 def test_admin_feedback_list_filters_by_vote(db_session, admin_client):
     client = admin_client
     sid, _qid, aid = _seed(db_session)

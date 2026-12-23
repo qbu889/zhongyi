@@ -194,14 +194,21 @@ def submit_feedback(
     content = msg.content or {}
     refs = [{"ref_type": c.get("ref_type"), "ref_id": c.get("ref_id")}
             for c in (content.get("citations") or []) if isinstance(c, dict)]
+    # 同一会话中找该回答对应的问答日志行（同 query、时间不晚于 assistant 消息，取最近一条）。
+    qa_row = session.scalars(
+        select(QaLog).where(QaLog.session_id == sid, QaLog.query == query,
+                            QaLog.created_at <= msg.created_at)
+        .order_by(QaLog.id.desc()).limit(1)).first()
     values = {
-        "message_id": message_id, "session_id": sid, "query": query,
+        "message_id": message_id, "qa_log_id": qa_row.id if qa_row else None,
+        "session_id": sid, "query": query,
         "intent_class": content.get("intent") or "",
         "evidence_refs": refs, "refused": content.get("status") == "refused",
         "vote": vote, "reason": reason,
     }
     stmt = pg_insert(AnswerLog).values(**values).on_conflict_do_update(
-        index_elements=["message_id"], set_={"vote": vote, "reason": reason})
+        index_elements=["message_id"],
+        set_={"vote": vote, "reason": reason, "qa_log_id": values["qa_log_id"]})
     session.execute(stmt)
     session.commit()
     return {"message_id": message_id, "vote": vote, "reason": reason}

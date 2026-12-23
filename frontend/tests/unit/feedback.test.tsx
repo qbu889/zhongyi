@@ -98,7 +98,8 @@ describe("LogsDashboard feedback panel", () => {
     const urls: string[] = [];
     server.use(
       http.get("/api/admin/logs/summary", () => HttpResponse.json(
-        { queries_total: 1, queries_recent: 1, refusal_rate: 0, avg_hit_count: 1, window_days: 7 })),
+        { queries_total: 1, queries_recent: 1, refusal_rate: 0, avg_hit_count: 1,
+          intent_distribution: [], window_days: 7 })),
       http.get("/api/admin/logs/refusals", () => HttpResponse.json(
         { window_days: 7, limit: 50, items: [] })),
       http.get("/api/admin/logs", () => HttpResponse.json(

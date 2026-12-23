@@ -319,6 +319,9 @@ class AnswerLog(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     message_id: Mapped[int | None] = mapped_column(
         ForeignKey("chat_message.id", ondelete="SET NULL"), nullable=True)
+    # 与问答日志行的对应关系（提交反馈时按 session+query 回填），供 /api/admin/logs 标 👎/👍
+    qa_log_id: Mapped[int | None] = mapped_column(
+        ForeignKey("qa_log.id", ondelete="SET NULL"), nullable=True, index=True)
     session_id: Mapped[int | None] = mapped_column(ForeignKey("chat_session.id"), nullable=True)
     query: Mapped[str] = mapped_column(Text, default="")
     intent_class: Mapped[str] = mapped_column(Text, default="")

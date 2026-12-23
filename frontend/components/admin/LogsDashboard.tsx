@@ -113,7 +113,8 @@ export function LogsDashboard() {
     <div data-testid="logs-dashboard">
       {/* 规格 §8：工程侧主动提示日志含主诉原文，属敏感信息，不等产品催。 */}
       <p className="rounded border border-dashed border-line bg-ink/5 p-2 text-xs text-ink/70">
-        日志含用户主诉原文，属敏感信息：勿截图外传；保留期与删除权待 E2 定义。
+        日志含用户主诉原文，属敏感信息：勿截图外传；原文默认保留 30 天（QUERY_RETENTION_DAYS 可配），
+        到期自动清除文字，仅保留意图/拒答/命中/投票等统计字段。
       </p>
 
       {error && (
@@ -140,6 +141,14 @@ export function LogsDashboard() {
           <li className="rounded border border-line px-3 py-2">
             <p className="text-xs text-ink/70">平均命中</p>
             <p className="font-serif text-lg">{String(summary.avg_hit_count)}</p>
+          </li>
+          <li data-testid="intent-distribution" className="rounded border border-line px-3 py-2">
+            <p className="text-xs text-ink/70">分类分布（近 {summary.window_days} 日）</p>
+            <p className="font-serif text-lg">
+              {summary.intent_distribution.length
+                ? summary.intent_distribution.map((row) => `${row.intent} ${row.count}`).join(" · ")
+                : "暂无"}
+            </p>
           </li>
         </ul>
       )}
@@ -204,7 +213,7 @@ export function LogsDashboard() {
         <table className="mt-1 w-full border-collapse text-sm">
           <caption className="text-left text-xs text-ink/70">共 {list.total} 条</caption>
           <thead><tr className="border-b border-line">
-            {["时间", "意图", "拒答", "最高分", "命中", "提问"].map((header) => (
+            {["时间", "意图", "拒答", "最高分", "命中", "反馈", "提问"].map((header) => (
               <th key={header} scope="col" className="py-1 pr-2 text-left">{header}</th>))}
           </tr></thead>
           <tbody>{list.items.map((row) => (
@@ -214,6 +223,9 @@ export function LogsDashboard() {
               <td className="py-1 pr-2">{row.refused ? "是" : "否"}</td>
               <td className="py-1 pr-2">{row.top_score ?? "—"}</td>
               <td className="py-1 pr-2">{row.hit_count}</td>
+              <td className="py-1 pr-2">
+                {row.vote === "down" ? "👎" : row.vote === "up" ? "👍" : "—"}
+              </td>
               <td className="py-1 break-all">{row.query || "（已按保留期清除）"}</td>
             </tr>
           ))}</tbody>

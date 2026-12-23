@@ -695,18 +695,19 @@ describe("质量报告页", () => {
 });
 
 describe("LogsDashboard", () => {
-  it("四卡/窗口/limit 全部取响应值：queries_total 与明细条数故意不等、window_days 不是写死的 7", async () => {
+  it("五卡/窗口/limit 全部取响应值：queries_total 与明细条数故意不等、window_days 不是写死的 7", async () => {
     server.use(
       // queries_total=999 而明细只有 1 条：若组件自数条数会渲染成 1，指针 §2 要的就是这条判别。
       http.get("/api/admin/logs/summary", () => HttpResponse.json(
-        { queries_total: 999, queries_recent: 5, refusal_rate: 0.6, avg_hit_count: 3.8, window_days: 30 })),
+        { queries_total: 999, queries_recent: 5, refusal_rate: 0.6, avg_hit_count: 3.8,
+          intent_distribution: [{ intent: "B", count: 3 }, { intent: "A", count: 1 }], window_days: 30 })),
       // RefusalList 顶层带 window_days/limit（指针 §3），内联 {items} 会丢掉这俩回显。
       http.get("/api/admin/logs/refusals", () => HttpResponse.json(
         { window_days: 30, limit: 10, items: [{ query: "量子针灸", count: 2, top_score_max: 0.281 }] })),
       http.get("/api/admin/logs", () => HttpResponse.json({
         total: 5, limit: 25, offset: 0,
         items: [{ id: 1, created_at: "2026-11-02T00:00:00", session_id: null,
-          query: "桂枝汤", intent: "B", refused: false, top_score: 1, hit_count: 10 }] })),
+          query: "桂枝汤", intent: "B", refused: false, top_score: 1, hit_count: 10, vote: "down" }] })),
     );
     render(<LogsDashboard />);
     const dash = screen.getByTestId("logs-dashboard");
@@ -719,6 +720,7 @@ describe("LogsDashboard", () => {
     expect(within(dash).getByText("拒答率").closest("li")).toHaveTextContent("60%");
     // 窗口取响应 window_days=30，不是硬编码 7。
     expect(within(dash).getByText("近 30 日")).toBeInTheDocument();
+    expect(within(dash).getByTestId("intent-distribution")).toHaveTextContent("B 3 · A 1");
     expect(within(dash).queryByText("近 7 日")).not.toBeInTheDocument();
     // limit 取明细响应回显的 25，不是写死的 50。
     expect(within(dash).getByText(/最近 25 条/)).toBeInTheDocument();
@@ -735,7 +737,7 @@ describe("LogsDashboard", () => {
   it("非零拒答率不被四舍五入成 0%（诚实播报）", async () => {
     server.use(
       http.get("/api/admin/logs/summary", () => HttpResponse.json(
-        { queries_total: 200, queries_recent: 100, refusal_rate: 0.004, avg_hit_count: 0, window_days: 7 })),
+        { queries_total: 200, queries_recent: 100, refusal_rate: 0.004, avg_hit_count: 0, intent_distribution: [{ intent: "B", count: 2 }], window_days: 7 })),
       http.get("/api/admin/logs/refusals", () => HttpResponse.json({ window_days: 7, limit: 50, items: [] })),
       http.get("/api/admin/logs", () => HttpResponse.json({ total: 0, limit: 50, offset: 0, items: [] })),
     );
@@ -752,7 +754,7 @@ describe("LogsDashboard", () => {
     const urls: string[] = [];
     server.use(
       http.get("/api/admin/logs/summary", () => HttpResponse.json(
-        { queries_total: 1, queries_recent: 1, refusal_rate: 0, avg_hit_count: 0, window_days: 7 })),
+        { queries_total: 1, queries_recent: 1, refusal_rate: 0, avg_hit_count: 0, intent_distribution: [{ intent: "B", count: 2 }], window_days: 7 })),
       http.get("/api/admin/logs/refusals", () => HttpResponse.json({ window_days: 7, limit: 50, items: [] })),
       http.get("/api/admin/logs", ({ request }) => {
         urls.push(request.url);
@@ -768,7 +770,7 @@ describe("LogsDashboard", () => {
   it("空数据：明细与拒答榜都空时给诚实空态，且不是失败文案（正向两条独立面）", async () => {
     server.use(
       http.get("/api/admin/logs/summary", () => HttpResponse.json(
-        { queries_total: 0, queries_recent: 0, refusal_rate: 0, avg_hit_count: 0, window_days: 7 })),
+        { queries_total: 0, queries_recent: 0, refusal_rate: 0, avg_hit_count: 0, intent_distribution: [{ intent: "B", count: 2 }], window_days: 7 })),
       http.get("/api/admin/logs/refusals", () => HttpResponse.json({ window_days: 7, limit: 50, items: [] })),
       http.get("/api/admin/logs", () => HttpResponse.json({ total: 0, limit: 50, offset: 0, items: [] })),
     );
@@ -810,7 +812,7 @@ describe("LogsDashboard", () => {
       http.get("/api/admin/logs/summary", async () => {
         await pending;
         return HttpResponse.json(
-          { queries_total: 0, queries_recent: 0, refusal_rate: 0, avg_hit_count: 0, window_days: 7 });
+          { queries_total: 0, queries_recent: 0, refusal_rate: 0, avg_hit_count: 0, intent_distribution: [{ intent: "B", count: 2 }], window_days: 7 });
       }),
       http.get("/api/admin/logs/refusals", () => HttpResponse.json({ window_days: 7, limit: 50, items: [] })),
       http.get("/api/admin/logs", () => HttpResponse.json({ total: 0, limit: 50, offset: 0, items: [] })),
@@ -837,9 +839,9 @@ describe("LogsDashboard", () => {
   it("陈旧响应守卫：先发后到的旧筛选明细不许覆盖新视图，且概览两发不随 intent 重取", async () => {
     const user = userEvent.setup();
     const staleRow = { id: 1, created_at: "2026-11-01T00:00:00", session_id: null,
-      query: "旧筛选的行", intent: "", refused: false, top_score: 1, hit_count: 1 };
+      query: "旧筛选的行", intent: "", refused: false, top_score: 1, hit_count: 1, vote: null };
     const freshRow = { id: 2, created_at: "2026-11-02T00:00:00", session_id: null,
-      query: "新筛选的行", intent: "F", refused: true, top_score: 0.1, hit_count: 0 };
+      query: "新筛选的行", intent: "F", refused: true, top_score: 0.1, hit_count: 0, vote: null };
     const detailUrls: string[] = [];
     let overviewGets = 0;
     let refusalGets = 0;
@@ -853,7 +855,7 @@ describe("LogsDashboard", () => {
       http.get("/api/admin/logs/summary", () => {
         overviewGets += 1;
         return HttpResponse.json(
-          { queries_total: 9, queries_recent: 9, refusal_rate: 0, avg_hit_count: 1, window_days: 7 });
+          { queries_total: 9, queries_recent: 9, refusal_rate: 0, avg_hit_count: 1, intent_distribution: [{ intent: "B", count: 2 }], window_days: 7 });
       }),
       http.get("/api/admin/logs/refusals", () => {
         refusalGets += 1;
