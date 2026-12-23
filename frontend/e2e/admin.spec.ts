@@ -169,6 +169,14 @@ test("质量报告七张清单渲染，且导出链接可用", async ({ page }) 
   expect(csv.status()).toBe(200);
   expect(csv.headers()["content-type"]).toContain("text/csv");
   expect((await csv.text()).split("\n")[0]).toBe("方名,pair_id,仅古制有,仅克数本有");
+
+  // 表内筛选：只筛本表，计数为 命中/总数；无匹配是"没有匹配"而不是"本库暂无"。
+  const herbRegion = report.getByRole("region", { name: /^① 药材差异/ });
+  await herbRegion.getByRole("searchbox").fill("不存在的药味ZZ");
+  await expect(herbRegion.getByText("没有匹配「不存在的药味ZZ」的行。")).toBeVisible();
+  await expect(herbRegion.getByRole("table")).toHaveCount(0);
+  await herbRegion.getByRole("button", { name: "清除筛选" }).click();
+  await expect(herbRegion.getByRole("table")).toBeVisible();
 });
 
 /** 与 LogsDashboard.tsx 的 formatRate 同一镜像实现：断言"卡上数字由响应导出"时，

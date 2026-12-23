@@ -1,5 +1,7 @@
 "use client";
 
+import { useId, useState } from "react";
+
 import { adminCsvHref } from "@/lib/admin";
 
 type Cell = string | number | null;
@@ -33,11 +35,19 @@ export function QualitySection({ id, title, headers, rows, exportList, exportLab
   hint?: string;
 }) {
   const hintId = `q-${id}-hint`;
+  const filterId = useId();
+  const [filter, setFilter] = useState("");
+  const needle = filter.trim().toLowerCase();
+  const shownRows = needle
+    ? rows.filter((row) => row.some((cell) => String(cell ?? "").toLowerCase().includes(needle)))
+    : rows;
 
   return (
     <section className="mt-6" aria-labelledby={`q-${id}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id={`q-${id}`} className="font-serif text-lg">{title}（{rows.length} 行）</h2>
+        <h2 id={`q-${id}`} className="font-serif text-lg">
+          {title}（{needle ? `${shownRows.length} / ${rows.length}` : rows.length} 行）
+        </h2>
         {exportList && (
           <a className="text-sm text-cinnabar underline" href={adminCsvHref(exportList)}
             download={`${exportList}.csv`}>{exportLabel ?? "导出 CSV"}</a>
@@ -49,9 +59,25 @@ export function QualitySection({ id, title, headers, rows, exportList, exportLab
         <p className="mt-2 text-sm text-ink/70">本库暂无记录。</p>
       ) : (
         <>
+          {/* 表内筛选（FR-13「支持筛选+导出 CSV」）：纯客户端按单元格子串过滤，不改导出内容。 */}
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <label htmlFor={filterId} className="text-xs text-ink/70">筛选（{title}）</label>
+            <input id={filterId} type="search" value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+              placeholder="输入关键词筛选本表"
+              className="w-56 rounded border border-line bg-paper px-2 py-1 text-sm" />
+            {needle && (
+              <button type="button" onClick={() => setFilter("")}
+                className="text-xs underline">清除筛选</button>
+            )}
+          </div>
+          {needle && <p className="mt-1 text-xs text-ink/70">仅筛选本表显示；导出 CSV 始终为全量清单。</p>}
           {/* R-M5-19：③ 用这一行说清屏上表格与下载文件不是同一形状（逐字文案被用例钉住）。
               F-6：id 供表格 aria-describedby 引用。 */}
           {hint && <p id={hintId} className="mt-2 text-xs text-ink/70">{hint}</p>}
+          {shownRows.length === 0 ? (
+            <p className="mt-2 text-sm text-ink/70">没有匹配「{filter.trim()}」的行。</p>
+          ) : (
           <table className="mt-2 w-full border-collapse text-sm"
             aria-describedby={hint ? hintId : undefined}>
             <caption className="text-left text-xs text-ink/70">{title}</caption>
@@ -61,7 +87,7 @@ export function QualitySection({ id, title, headers, rows, exportList, exportLab
               ))}
             </tr></thead>
             <tbody>
-              {rows.map((row, index) => (
+              {shownRows.map((row, index) => (
                 <tr key={index} className="border-b border-line/60 align-top">
                   {row.map((cell, cellIndex) => (
                     <td key={cellIndex} className="py-1 pr-2">{cell ?? "—"}</td>
@@ -70,6 +96,7 @@ export function QualitySection({ id, title, headers, rows, exportList, exportLab
               ))}
             </tbody>
           </table>
+          )}
         </>
       )}
     </section>

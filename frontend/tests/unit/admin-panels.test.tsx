@@ -501,11 +501,31 @@ describe("QualitySection", () => {
     expect(screen.queryByRole("link", { name: "导出 CSV" })).not.toBeInTheDocument();
   });
 
+  it("表内筛选：按单元格子串过滤、计数显示 命中/总数、无匹配给明确空态且可清除", async () => {
+    const user = userEvent.setup();
+    render(<QualitySection id="herb_diff" title="① 药材差异"
+      headers={["方名", "仅古制有", "仅克数本有"]}
+      rows={[["五苓散", "猪苓", "泽泻"], ["麻黄汤", "桂枝", "杏仁"]]} exportList="herb_diff" />);
+    const box = screen.getByRole("searchbox", { name: "筛选（① 药材差异）" });
+    await user.type(box, "五苓");
+    expect(screen.getByRole("heading", { name: "① 药材差异（1 / 2 行）" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "五苓散" })).toBeInTheDocument();
+    expect(screen.queryByRole("cell", { name: "麻黄汤" })).not.toBeInTheDocument();
+    expect(screen.getByText("仅筛选本表显示；导出 CSV 始终为全量清单。")).toBeInTheDocument();
+    await user.clear(box);
+    await user.type(box, "不存在");
+    expect(screen.getByText("没有匹配「不存在」的行。")).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "清除筛选" }));
+    expect(screen.getByRole("cell", { name: "麻黄汤" })).toBeInTheDocument();
+  });
+
   it("空数据给诚实的「本库暂无」，且不渲染成失败面", () => {
     render(<QualitySection id="herb_diff" title="① 药材差异"
       headers={["方名"]} rows={[]} exportList="herb_diff" />);
     expect(screen.getByText("本库暂无记录。")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
   });
 
   // F-1（R-M5-20）：随 `pathColumn`「路径#行号 + 复制按钮」实现一起删除的组件级用例
