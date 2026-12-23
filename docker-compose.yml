@@ -43,6 +43,9 @@ services:
       # TLS 终止后设 ADMIN_COOKIE_SECURE=1（本地明文 http 必须保持 0，否则 cookie 不回传）
       ADMIN_COOKIE_SECURE: ${ADMIN_COOKIE_SECURE:-0}
       HF_HOME: /cache/huggingface
+      # 模型已缓存但外网不通时置 1（HF 默认会去 huggingface.co 探元数据，可能卡在 SYN_SENT）
+      HF_HUB_OFFLINE: ${HF_HUB_OFFLINE:-0}
+      TRANSFORMERS_OFFLINE: ${TRANSFORMERS_OFFLINE:-0}
     volumes:
       - ./distilled:/repo/distilled:ro
       - ./text:/repo/text:ro
@@ -58,7 +61,9 @@ services:
       interval: 10s
       timeout: 5s
       retries: 12
-      start_period: 60s
+      # BGE-M3 冷启动：init_db（含首次 1818 切片向量化）+ 模型加载实测约 40s，留足余量；
+      # 原 60s 在首次 up 时曾出现「先判 unhealthy → 40s 后变 healthy」导致 depends_on 失败。
+      start_period: 180s
 
   frontend:
     build:
