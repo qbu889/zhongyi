@@ -15,6 +15,32 @@ _CJK_WS = re.compile(r"(?<=[一-鿿])\s+(?=[一-鿿])")
 _ALNUM = re.compile(r"[a-zA-Z0-9]+")
 _CJK_RUN = re.compile(r"[一-鿿]+")
 
+_SYMPTOM_SEP = re.compile(r"[/、，,;；\s]+")
+
+
+def symptom_label_matches(query: str, label: str) -> bool:
+    """口语症状词是否命中治症分类标签（如「腰酸背痛」↔「腰背痛」、「脾胃不好」↔「脾胃/肠腑」）。
+
+    规则：标签按 `/、，;` 拆成词；词出现在 query 里 / query 是词的一部分 → 命中；
+    词长 ≥3 且 query 覆盖其 ≥75% 的不同字（腰背痛 3/3 被 腰酸背痛 覆盖）也命中。
+    不做模糊编辑距离——只处理口语多字/少字的口径差，避免把无关症状拉进精确通道。
+    """
+    q = normalize_query(query)
+    if len(q) < 2:
+        return False
+    for term in _SYMPTOM_SEP.split(label or ""):
+        term = term.strip()
+        if len(term) < 2:
+            continue
+        if term in q or q in term:
+            return True
+        if len(term) >= 3:
+            chars = set(term)
+            if sum(1 for ch in chars if ch in q) / len(chars) >= 0.75:
+                return True
+    return False
+
+
 MATCH_EXACT = "exact"
 MATCH_VECTOR = "vector"
 MATCH_LITERAL = "literal"

@@ -13,6 +13,7 @@ from sqlalchemy import any_, or_, select
 from app.admin.reindex import EMBEDDING_MODEL_VERSION, indexer_default_embedder
 from app.db.models import (
     Acupoint,
+    AcupointSymptom,
     Case,
     ChunkVector,
     Formula,
@@ -75,10 +76,24 @@ def _exact_hits(session, q: str, kinds: set[str]) -> list[qmod.Hit]:
             hits.append(qmod.Hit("herb", hid, name, "", 1.0, qmod.MATCH_EXACT, ""))
 
     if "acupoint" in kinds:
+        seen: set[int] = set()
         for aid, name in session.execute(
                 select(Acupoint.id, Acupoint.name)
                 .where(Acupoint.name == q).order_by(Acupoint.id)):
+            seen.add(aid)
             hits.append(qmod.Hit("acupoint", aid, name, "", 1.0, qmod.MATCH_EXACT, ""))
+        # 治症取穴表：症状词命中分类标签（腰酸背痛→腰背痛）走精确通道。
+        # 仅在取穴意图的检索面（kinds ⊆ acupoint+framework，见 app/rag/service.py::_KINDS[D]）
+        # 生效：全库/医案面（C03 腰背两侧痛、C09 腰酸背痛一年）不能被穴位抢占 R@1（E3 实测
+        # case_complaint R@1 1.0→0.778）；未限定 kinds 的裸检索保持原行为。
+        if kinds <= {"acupoint", "framework"}:
+            for aid, name, symptom in session.execute(
+                    select(Acupoint.id, Acupoint.name, AcupointSymptom.symptom)
+                    .join(AcupointSymptom, AcupointSymptom.acupoint_id == Acupoint.id)
+                    .order_by(Acupoint.id, AcupointSymptom.id)):
+                if aid not in seen and qmod.symptom_label_matches(q, symptom):
+                    seen.add(aid)
+                    hits.append(qmod.Hit("acupoint", aid, name, "", 1.0, qmod.MATCH_EXACT, ""))
     return hits
 
 

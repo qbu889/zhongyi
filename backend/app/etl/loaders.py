@@ -286,13 +286,14 @@ def load_corpus(session: Session, corpus) -> LoadSummary:
     summary.counts["acupoint"] = len(acupoint_id)
 
     symptom_rows = [{"acupoint_id": acupoint_id[s.point], "symptom": s.symptom,
-                     "source_doc": s.source_doc} for s in corpus["acupoint_symptoms"]
-                    if s.point in acupoint_id]
+                     "source_doc": s.source_doc, "excerpt": s.excerpt or ""}
+                    for s in corpus["acupoint_symptoms"] if s.point in acupoint_id]
     skipped_symptoms = len(corpus["acupoint_symptoms"]) - len(symptom_rows)
     if skipped_symptoms:
         summary.skipped["acupoint_symptom"] = skipped_symptoms
     _insert(session, models.AcupointSymptom, symptom_rows,
-            ["acupoint_id", "symptom", "source_doc"])
+            ["acupoint_id", "symptom", "source_doc"],
+            lambda ex: {"excerpt": ex.excerpt})
     summary.counts["acupoint_symptom"] = len(symptom_rows)
 
     # ---- framework_chunk ----

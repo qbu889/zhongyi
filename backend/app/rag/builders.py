@@ -155,11 +155,15 @@ def build_acupoints(session, query: str, hits: list[Hit]) -> Answer:
     names: list[str] = []
     if terms:
         rows = session.execute(
-            select(AcupointSymptom.acupoint_id, Acupoint.name)
+            select(Acupoint.name, AcupointSymptom.symptom)
             .join(Acupoint, Acupoint.id == AcupointSymptom.acupoint_id)
-            .where(*[AcupointSymptom.symptom.contains(t) for t in terms])
-            .order_by(Acupoint.id)).all()
-        names = [name for _, name in rows]
+            .order_by(Acupoint.id, AcupointSymptom.id)).all()
+        seen_names: set[str] = set()
+        for name, symptom in rows:
+            if name not in seen_names and any(qmod.symptom_label_matches(t, symptom)
+                                              for t in terms):
+                seen_names.add(name)
+                names.append(name)
     table_matched = bool(names)
     used_special = False
     if not names and _COUGH.search(query):

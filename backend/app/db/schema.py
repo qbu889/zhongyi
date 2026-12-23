@@ -15,6 +15,8 @@ HNSW_INDEX_SQL = (
 # 新列/数据修正一律在这里幂等补：run_reindex 的写入事务内执行，随后 load_corpus 的 upsert 会回填值。
 IDEMPOTENT_DDL = (
     "ALTER TABLE herb ADD COLUMN IF NOT EXISTS nature TEXT",   # 2026-12-22：四气（微温/微寒…）
+    # 2026-12-23：治症取穴「原文相关主治」摘录纳入 acupoint 切片（BGE-M3 语义取穴召回）
+    "ALTER TABLE acupoint_symptom ADD COLUMN IF NOT EXISTS excerpt TEXT NOT NULL DEFAULT ''",
     # M5-A「确认为独立方」登记列；dev 库此前靠手工 ALTER（PRD 行 453），纳入幂等路径供生产建库/升级。
     "ALTER TABLE pending_formula_name ADD COLUMN IF NOT EXISTS decided_name TEXT",
     # 奇穴 meridian=NULL 会让 UNIQUE(name, meridian) 在 ON CONFLICT 下永不命中，重复 reindex

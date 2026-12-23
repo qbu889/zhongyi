@@ -171,6 +171,9 @@ class AcupointSymptom(Base):
     acupoint_id: Mapped[int] = mapped_column(ForeignKey("acupoint.id"), index=True)
     symptom: Mapped[str] = mapped_column(Text)
     source_doc: Mapped[str | None] = mapped_column(Text)
+    # 原文相关主治摘录（如「肾虚腰痛」「背痛…腰背委中求」）：切片文本用于语义召回，
+    # 旧库由 ensure_search_indexes 的幂等 ALTER 补列（默认空串）。
+    excerpt: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
 
 
 class Case(Base):

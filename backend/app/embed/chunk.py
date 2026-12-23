@@ -217,9 +217,13 @@ def build_chunks(session) -> list[Chunk]:
     for fw in session.scalars(select(FrameworkChunk).order_by(FrameworkChunk.id)):
         out.extend(framework_chunks(fw.doc, fw.section, fw.content, fw.id))
 
+    # 每条治症带原文相关主治摘录（如「肾虚腰痛」「腰背委中求」），否则切片里只有
+    # 大类标签「腰背痛」，口语问法「腰酸背痛」在 BGE-M3 下召回弱（E3：R@1 0.094）。
     symptoms_by_point: dict[int, list[str]] = {}
     for s in session.scalars(select(AcupointSymptom)):
-        symptoms_by_point.setdefault(s.acupoint_id, []).append(s.symptom)
+        label, excerpt = s.symptom, (s.excerpt or "").strip()
+        text = f"{label}（{excerpt[:40]}）" if excerpt and excerpt != label else label
+        symptoms_by_point.setdefault(s.acupoint_id, []).append(text)
     for a in session.scalars(select(Acupoint).order_by(Acupoint.id)):
         roles = [r for r in (a.role or "").split("·") if r]
         labels = sorted(set(symptoms_by_point.get(a.id, [])))

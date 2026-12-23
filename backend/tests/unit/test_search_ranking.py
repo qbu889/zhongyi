@@ -51,3 +51,14 @@ def test_vector_hits_ordered_by_score_and_deterministic_ties():
 def test_top_truncates_after_merge():
     merged = q.merge_hits(vector=[_hit("herb", i, q.MATCH_VECTOR, 0.5) for i in range(5)], top=2)
     assert len(merged) == 2
+
+
+def test_symptom_label_matches_colloquial_queries():
+    """治症分类标签与口语问法的匹配口径（腰酸背痛→腰背痛 走精确通道的前提）。"""
+    assert q.symptom_label_matches("腰酸背痛", "腰背痛") is True       # 3/3 字覆盖
+    assert q.symptom_label_matches("脾胃不好", "脾胃/肠腑") is True     # 词「脾胃」在 query
+    assert q.symptom_label_matches("妇科病", "妇科/男科") is True       # 词「妇科」在 query
+    assert q.symptom_label_matches("急救放血", "急救/放血") is True
+    assert q.symptom_label_matches("头痛", "头痛/头项强痛") is True
+    assert q.symptom_label_matches("桂枝汤", "腰背痛") is False
+    assert q.symptom_label_matches("腰", "腰背痛") is False             # 过短不走模糊
