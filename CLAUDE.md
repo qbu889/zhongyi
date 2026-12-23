@@ -1,158 +1,55 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working in this repository.
+Guidance for Claude Code working in this repository.
 
 ## What this repo is
-A pipeline that distills Traditional Chinese Medicine (中医) books — the 倪海厦 (Ni Haixia) "人纪"
-series plus related volumes — from PDFs into searchable Markdown knowledge bases.
+中医经方 RAG 系统（FastAPI + PostgreSQL/pgvector + Next.js），知识源为 `distilled/`（《伤寒论》《金匮要略》、神农本草经、针灸、医案等蒸馏 Markdown）。
+`text/` 与 `scripts/` 是更早的 PDF→text→distilled 抽取管线；`.claude/skills/` 保留五个语料检索 skill（fangji/bianzheng/herb/xuewei/anyi）作为辅助，不再是产品主体。
+产品口径、验收记录与已知边界以 `docs/需求文档-RAG系统.md`（§6.5、§10、§13）为准；当前状态见 `docs/M4-裁决与遗留清单.md`。
 
-- `*.pdf` at repo root = source books (do not edit).
-- `text/` = plain-text extracted from each PDF (~17 files, ~4.4M chars). Regenerate with
-  `pdftotext "<pdf>" "text/<name>.txt"` (stdlib-free; needs the `poppler-utils` `pdftotext`).
-- `scripts/` = 6 pure-stdlib-Python extractors (`re`, `sys` only; no deps, no `requirements.txt`).
-- `distilled/` = Markdown outputs (方剂库 经方、中药库、辨证框架、医案问答、针灸穴位) — the deliverables.
-
-Data flow: `PDF → text/ (pdftotext) → scripts/* .py → distilled/*.md`.
-
-## Claude Code Skills (``.claude/skills/``)
-Five project skills turn `distilled/` into reusable clinical capabilities. Each encodes
-**data sources + retrieval anchors + hard rules + output format** so answers stay strictly local.
-They auto-trigger on the `description` keywords, or call by `shortcut`.
-
-| skill (shortcut) | does | primary `distilled/` data |
-|---|---|---|
-| `formula-lookup` (`formula`) | 查方剂组成/剂量/出处/克数 | `方剂库-经典配方.md`、`方剂库-经方组成.md`、`03-金匮/金匮方剂库.md`、`02-伤寒论/伤寒六经方库.md` |
-| `syndrome-differentiation` (`bianzheng`) | 六经辨证 / 问诊基准 / 定制定方 | `02-伤寒论/六经辨证框架.md`、`02-伤寒论/临证诊断与治则补充.md`、`06-医案/临床问答对.md` |
-| `herb-lookup` (`herb`) | 中药性味功效 / 按五味五脏 / 古名对照 | `04-神农本草经/中药库.md`（379味）、`04-神农本草经/药物按味归类.md` |
-| `acupoint-selection` (`xuewei`) | 穴位角色 / 按症取穴 | `05-针灸/十二经穴位库.md`、`05-针灸/针灸治症取穴.md` |
-| `clinical-case` (`anyi`) | 生成/整理经方医案问答对 | `06-医案/临床问答对.md` |
-
-Shared hard rules (all skills): name/herb/acupoint/pathology must be `grep`-able in `distilled/`
-(or `text/`); never invent; doses only in grams (古制 `1两≈15g`, keep original in a parenthetical);
-end with the 执业中医师面诊 disclaimer. **Symptom note:** `05-针灸/针灸治症取穴.md` has **no**
-咳嗽/喘 section (咳·喘 count = 0) — respiratory acupoints come from `十二经穴位库.md` (列缺、照海)
-and 俞募 (肺俞＋中府) in `06-医案/临床问答对.md`.
-
-Validate everything with `bash scripts/skills_validate.sh` (add `demo <query>` to also run a
-sample retrieval, e.g. `bash scripts/skills_validate.sh demo 射干麻黄汤`).
-
-> ⚠️ Shell note: in this repo `grep` is wrapped as a function that calls the claude binary and
-> errors out ("claude native binary not installed"). Use `command grep` to bypass (skills and the
-> validate script already do).
-
-## Run the extractors
-Arg conventions vary by script — read each command below; paths are referenced from repo root.
-`shaohan_index.py` uses `-o <out>` + one or more `text/` inputs; `fx_extract.py` and `herb_extract.py`
-write to **stdout** (redirect with `>`); `taste_group.py` takes 3 args; the rest take output `.md` path(s).
-
+## Commands
 ```bash
-# 伤寒六经方库 — quoted「...汤」names grouped by 六经 (太阳/阳明/太阴/少阳/少阴/厥阴)
-python3 scripts/shaohan_index.py -o distilled/02-伤寒论/伤寒六经方库.md "text/倪海厦人纪系列之伤寒论.txt"
+# Backend
+cd backend
+.venv/bin/python -m pytest -q                       # 全量（~6-7 分钟，需本机 PostgreSQL）
+.venv/bin/python -m pytest tests/db/test_xxx.py -q  # 定向
+.venv/bin/python scripts/init_db.py                 # 幂等建表/补列/建索引/重建
+.venv/bin/uvicorn --factory app.main:create_app --host 127.0.0.1 --port 8001
 
-# 金匮方剂库 — hardcodes BOTH 《金匮》txts, groups by「辨XX病脉证」sections (719条)
-python3 scripts/jincha_extract.py "distilled/03-金匮/金匮方剂库.md"
+# Frontend
+cd frontend
+npx vitest run            # 单测 + MSW
+npm run typecheck         # tsc --noEmit
+npm run build             # Next 生产构建
+PW_BROWSER_CHANNEL=chrome E2E_ADMIN_TOKEN="e2e-local-$(date +%s)-token-run" npx playwright test
+# 跑完 e2e 必重置库（仅 zhongyi_e2e，勿碰其他库）：
+cd backend && DATABASE_URL="postgresql+psycopg://linziwang@localhost:5432/zhongyi_e2e" .venv/bin/python scripts/e2e_bootstrap.py
 
-# 中药库 — args are the 《神农本草经》 txts to merge (dedup keep-first field); writes table to stdout.
-#   All three version files exist in text/; pass whichever you want merged:
-python3 scripts/herb_extract.py \
-    "text/倪海厦人纪系列之神农本草经.txt" \
-    "text/倪海夏-人纪-简体横版神农本草经.txt" \
-    "text/倪海夏《神农本草经》完整版——可直接打印.txt" > distilled/04-神农本草经/中药库.md
-
-# 经典配方 — arg is the INPUT text (not an output path); writes to stdout → redirect.
-python3 scripts/fx_extract.py "text/经典配方.txt" > distilled/方剂库-经典配方.md
-
-# 药物按味归类 — READS the 中药库 table (arg1) + 《本经》原文 txt (arg2, for 「味X」 lookup);
-#   must run after herb_extract. Three args: <中药库.md> <本经原文.txt> <输出.md>.
-python3 scripts/taste_group.py "distilled/04-神农本草经/中药库.md" \
-                               "text/倪海厦人纪系列之神农本草经.txt" \
-                               "distilled/04-神农本草经/药物按味归类.md"
-
-# 针灸穴位 — reads two HARDCODED sources (`text/倪海厦人纪系列之针灸教程.txt` +
-#   `text/倪海夏-人纪-简体针灸教程.txt`; no input arg). Point roles (五输/原/络/郄/募) come from a
-#   hardcoded 十四经 CHANNELS table in the script (《针灸学》教材正经底表), so only standard
-#   acupoint names that actually appear in the source are emitted — loose prose like "俞原经"
-#   "在脏取" is never output. argv[1]/argv[2] are the two OUTPUT paths (default: committed).
-python3 scripts/acupoint_extract.py \
-    "distilled/05-针灸/十二经穴位库.md" \
-    "distilled/05-针灸/针灸治症取穴.md"
+# Compose / HTTPS
+docker compose config -q
+docker compose --profile https config -q
 ```
+e2e 后端固定 8001、前端 3000；`ADMIN_TOKEN` 必须 ≥16 字符，仓库内不得写入真实口令。
 
-Produce the reference run via `distilled/README.md` (authoritative inventory).
+## Architecture map
+- `backend/app/etl/` — 语料解析与入库。`loaders.py::load_corpus` 幂等 upsert；`pending_formula_name` 的人工字段（decision/decided_by/decided_at/decided_name/decision_note）重跑只刷新置信度等 ETL 字段，不得被覆盖。`decision=confirmed_new` 在下次重建时按 `decided_name` 新建 `formula`（anchor=`admin_confirmed`，只建方、不造组成/剂量；同名既有方 DO NOTHING）。
+- `backend/app/db/models.py` + `schema.py::IDEMPOTENT_DDL` — **任何新列/索引都要同时改两处**（models 用于 create_all，DDL 用于旧库幂等升级）；schema 变更补测试并跑全量。
+- `backend/app/search/` — 精确/字面/向量检索与锚点；`app/rag/` — 意图分类 A–F、门禁拒答、剂量工具、Schema 与 SSE 编排。剂量只来自语料换算：无 `dose_g` 时如实标「未换算/仅计数/未记载」，不造克数。
+- `backend/app/api/chat.py` — 会话全部用不透明 token（`/^[A-Za-z0-9_-]{16,64}$/`，旧数字 id 一律 404）；反馈与问答日志通过 `answer_log.qa_log_id` 关联。写路径触发保留期清理（`app/db/retention.py`，默认 30 天）。
+- `backend/app/api/admin/` — `/api/admin/*` 全部 fail-closed（未配 `ADMIN_TOKEN` 503）；写请求校验 Origin（`ADMIN_ALLOWED_ORIGINS`，未配时同源，`null` 拒绝）；错误形状统一 `{"detail":{"code","message"}}`（不要退化成 FastAPI 422 数组）。
+- `frontend/app/` + `components/` + `lib/` — 管理端组件 `QualitySection`（表内筛选，导出仍全量）、`PendingTable`（三动作 + 判定依据 + 留痕）、`LogsDashboard`（五卡、分类分布、反馈标记列）；`lib/admin.ts` 的响应类型对着后端 pydantic dump 维护。
+- `backend/evals/` — 检索评测 `retrieval_gold.jsonl`（99 条）与 `run.py`；阈值与 embedding 后端绑定，换模型必须重测，不得沿用旧阈值。
 
-## Dependency ordering matters
-`taste_group.py` parses table rows, so `herb_extract.py` (which writes the 中药库 table) must run
-first. Jincha/haohan/fx are independent of each other.
+## Product / safety invariants
+- 所有方/药/穴/医案结论必须本地有据；证据不足返回拒答（仍可给至多 3 条真实候选），不臆造。A/F 非拒答回答带 `risk_notice`，前端首次使用须勾选资质与风险确认才允许发送。
+- 文案是产品资产：闭集文案（如「请先勾选确认」「该别名已存在」「已按保留期清除」）与测试逐字绑定，改文案要同步测试与文档，不放宽断言。
+- 管理端日志含主诉原文：默认保留 30 天（`QUERY_RETENTION_DAYS`，0 关闭）；到期清空 `qa_log.query`、`answer_log.query/reason`，保留统计字段；高频拒答榜过滤空 query。
+- 删会话只置空 `answer_log.message_id/session_id` 与 `qa_log.session_id`，不删统计行；不暴露回答正文恢复承诺。
+- 旧库/生产升级走 `init_db.py` 的 `create_all` + `IDEMPOTENT_DDL`，不 DROP；重建保持“旧索引可用直到提交、单 ready 版本”语义。
+- 生产 HTTPS：`deploy/nginx.conf` + `ADMIN_COOKIE_SECURE=1` + 精确的 `ADMIN_ALLOWED_ORIGINS`；`/api/` 必须关闭 proxy buffering 以保 SSE。上线验收见 `deploy/README.md`。
 
-## Common script internals (read once)
-Every extractor shares a `norm()` that folds full-width ASCII (`U+FF01–U+FF5E`→half) and the full-width
-space (`U+3000`) to a normal space, then strips `第N页` header lines. Extraction is regex-driven on:
-quoted classical formula names `「...汤」`, herb+dose pairs (`([一-鿿]{1,4})<num><枚两钱帖分位>`),
-and `【气味】【主治】…` field markers. Regexes are deliberately strict (CJK class + negative lookahead on
-unit chars) — loosen them only if extraction is too sparse, never by dropping the unit-character guard.
-
-## ⚠️ Known state: duplicate outputs (bracketed vs numbered)
-`distilled/` contains two copies of several deliverables from an early session: top-level files with a
-full-width paren in the name (e.g. `02-伤寒论(经方库.md`, `03-金匮(方剂库.md`,
-`04-神农本草经(中药库.md`) **and** their correct numbered-subdirectory versions
-(`02-伤寒论/伤寒六经方库.md`, `03-金匮/金匮方剂库.md`, `04-神农本草经/中药库.md`).
-
-Use the **numbered-subdirectory** versions (they match `distilled/README.md`); the top-level bracketed
-files are stale duplicates. Clean them up with `rm "distilled/02-伤寒论(经方库.md" ...` (quote the paths
-with the full-width parenthesis) when consolidating.
-
-## Domain note
-This is 经方 (classical-formula) medicine material. Understand the `六经辨证` framework
-(太阳→阳明/少阳/太阴/少阴/厥阴) and 《金匮》's 二十二篇病 grouping before editing extraction regexes —
-they define which lines a formula belongs to. See `distilled/02-伤寒论/六经辨证框架.md`.
-
-## ⚠️ DIAGNOSIS MUST BE STRICTLY LOCAL (临床诊断强制规则)
-When asked to diagnose / 辨证 / give a 医案 or 问诊 reply, **every claim must be grounded in the
-local distillate** (`distilled/*.md` and `text/*.txt`). No generic TCM knowledge may be asserted as if
-it came from these books.
-
-### Workflow (do this for every diagnosis)
-1. **Locate sources first.** Search before answering:
-   - 六经辨证框架 → `distilled/02-伤寒论/六经辨证框架.md`
-   - 方剂(经方组成 / 经典配方) → `distilled/03-金匮/金匮方剂库.md`, `distilled/方剂库-经方组成.md`, `distilled/方剂库-经典配方.md`
-   - 中药 → `distilled/04-神农本草经/中药库.md`
-   - 针灸取穴 → `distilled/05-针灸/*.md`
-   - 原文 / 医案 → `text/*.txt` (grep for the exact formula or symptom)
-2. **Map each symptom to a local line/formula.** For every formula you recommend, cite where it lives
-   (`金匮方剂库.md` section e.g. 「辨水气病脉证治」; `伤寒六经方库.md` 六经 grouping).
-3. **State the source explicitly** in the reply (e.g. "苓桂术甘汤 —《金匮》辨水气病篇").
-
-### Hard rules
-- **No formula, herb, acupoint or 治则 may be named unless it exists in `distilled/` or `text/`.** If a
-  candidate is not found by grep, do NOT recommend it.
-- **Separate the two tiers of knowledge explicitly.** Anything that comes from local distillate = cite
-  its file/section; anything that is general framework (六经/八纲 logic) must be labeled as such and may
-  only *organize* the local findings, never replace them.
-- **Never invent doses** unless a dose appears in `经典配方.md` / `方剂库-经方组成.md`. Otherwise give
-  direction + "须医师辨证定剂量".
-- End with the standard disclaimer (执业中医师面诊) — it is part of the house style, not filler.
-
-### Output format (match `distilled/06-医案/临床问答对.md`)
-问(主诉脉舌) → 答(病机，逐条对应本地条文) → 治(经方 + 出处) → 要诀/调护(仅列库内穴位与法).
-When the user approves, save the case as a new entry under `distilled/06-医案/`.
-
-### ⚠️ DOSE MUST BE CONVERTED TO GRAMS (强制·古剂量转现代克数)
-**Every formula dose in any diagnosis/output must end in modern grams (克). No bare 两/枚/升/合/分/铢 may be emitted as a final answer.**
-
-#### Conversion logic (use the local library's own standard first)
-Run `python3 scripts/dose_convert.py --batch distilled/方剂库-经方组成.md <out>.md` to auto-generate a gram table for every formula, or use it single-dose: `python3 scripts/dose_convert.py "半夏 半斤"`. The script encodes the local standard and shows each conversion.
-2. **Cross-check both library versions** when recommending a formula (古制 vs 现成克数版):
-   `python3 scripts/formula_verify.py distilled/方剂库-经方组成.md distilled/方剂库-经典配方.md distilled/03-金匮/方剂交叉校验.md`
-   → flags 药材差异 and 剂量偏差>50%. Note: two dose systems exist (汉制原书大剂量 vs 现代临床小剂量); 大柴胡汤/射干麻黄汤 etc. show >50% deviation by design — inspect 药材差异, not raw 剂量偏差.
-1. **Prefer the ready-made gram version** already in `distilled/方剂库-经典配方.md` when it exists — use it verbatim, cite its 方# number.
-2. When only an ancient dose is available (`distilled/方剂库-经方组成.md` / `text/*.txt`), convert with the **local standard**:
-   - **汉制换算：1两 ≈ 15g** (source: `distilled/方剂库-经方组成.md` line 3).
-   - Derived: 半两 = 7.5g；一两半 = 22.5g；半斤(=4两) = 60g；一斤(=8两) = 120g；四两 = 60g。
-   - **枚**：附子 1枚 ≈ 15g (reverse-derived from `经典配方.md` 真武汤·炮附子15克); 大枣 12枚 → per-library gram version.
-   - **升/合/铢/分**: the library has no single unified factor — convert with a stated assumption and mark "临床以医生为准", or fall back to the `经典配方.md` gram version of the same formula.
-3. **Show the conversion** for ancient doses, e.g. `茯苓 三两 → 45g (1两≈15g)`.
-
-#### Hard rules
-- Final output table = grams only; keep the original ancient dose in a parenthetical or note so the math is auditable.
-- If a formula has BOTH versions in the library, use the gram version and note the source 方#.
-- Never invent a conversion factor that contradicts the local `1两≈15g` standard without explicitly flagging it as an assumption.
+## Conventions
+- 回复与文档用中文；测试断言要可判别（防自证、防空跑），不写脆弱时间/延迟断言；前端测试用 MSW，管理端 e2e 见 `frontend/e2e/admin.spec.ts`。
+- 本地验证端口：后端 8001（8000 可能被其他应用占用），前端 3000；e2e 数据库 `zhongyi_e2e`，本地单测库 `zhongyi_test`，不要指向用户其他库。
+- 语料抽取（`scripts/*.py`，纯 stdlib）保持既有严格正则与「查不到不编」规则；`distilled/` 以编号子目录版本为权威（顶层带全角括号的旧副本是历史重复项）。
+- 改动后运行对应测试并回读产物；涉及 schema/ETL/认证/保留期时跑后端全量，涉及前端交互时跑 vitest + typecheck + build，必要时跑 Playwright 并重置 e2e 库。

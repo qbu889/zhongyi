@@ -79,6 +79,26 @@ services:
       backend:
         condition: service_healthy
 
+  # 可选：HTTPS 反代（docker compose --profile https up -d）。
+  # TLS 终止后必设 ADMIN_COOKIE_SECURE=1 与 ADMIN_ALLOWED_ORIGINS=https://<域名>；
+  # 证书放到 deploy/certs/{fullchain,key}.pem 或设 TLS_CERT_DIR 指向宿主机目录。
+  # 生产环境请同时收紧 db/backend/frontend 的公网端口（只让 nginx 暴露 80/443）。
+  nginx:
+    image: nginx:1.27-alpine
+    profiles: ["https"]
+    ports:
+      - "${HTTP_PORT:-8080}:80"
+      - "${HTTPS_PORT:-8443}:443"
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${TLS_CERT_DIR:-./deploy/certs}:/etc/nginx/certs:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_started
+    restart: unless-stopped
+
 volumes:
   pgdata:
   hf_cache:

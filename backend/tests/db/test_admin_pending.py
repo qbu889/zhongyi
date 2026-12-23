@@ -343,6 +343,49 @@ def test_decision_note_persists_and_clears_when_switching_without_note(
     assert bad.status_code == 422
 
 
+def test_confirmed_new_builds_formula_on_reindex_without_touching_existing(
+        admin_client, db_session, queued):
+    """confirmed_new 回流：重建时建 formula 行（anchor=admin_confirmed），幂等且不覆盖既有方。"""
+    from sqlalchemy import select
+    from app.admin.reindex import run_reindex
+    from app.db.models import Formula
+
+    res = admin_client.post(f"/api/admin/pending/{queued[0].id}/decision",
+                            json={"action": "confirmed_new", "name": "回流验方ZZ",
+                                  "note": "人工确认"})
+    assert res.status_code == 200, res.text
+    # noise 不建方
+    admin_client.post(f"/api/admin/pending/{queued[2].id}/decision",
+                      json={"action": "noise"})
+    # 与既有方同名：绝不能改写 ETL 的 anchor/status
+    admin_client.post(f"/api/admin/pending/{queued[1].id}/decision",
+                      json={"action": "confirmed_new", "name": "桂枝汤"})
+
+    run_reindex(db_session)
+    db_session.commit()
+    db_session.expire_all()
+
+    built = db_session.scalar(select(Formula).where(Formula.canonical_name == "回流验方ZZ"))
+    assert built is not None
+    assert (built.anchor, built.status, built.kind) == ("admin_confirmed", "confirmed", "single")
+    assert "甲" in (built.note or "") and "a.md#1" in (built.note or "")
+    assert db_session.scalar(select(Formula).where(Formula.canonical_name == "丙")) is None
+    gzt = db_session.scalar(select(Formula).where(Formula.canonical_name == "桂枝汤"))
+    assert gzt is not None and gzt.anchor == "jingfang_zucheng"
+    assert gzt.status == "confirmed"
+
+    # 强制重建幂等：仍只有一行 admin_confirmed 方，id 不变
+    built_id = built.id
+    run_reindex(db_session, force=True)
+    db_session.commit()
+    rows = db_session.scalars(
+        select(Formula).where(Formula.canonical_name == "回流验方ZZ")).all()
+    assert len(rows) == 1 and rows[0].id == built_id
+    # 管理端列表可检索到新建方
+    listed = admin_client.get("/api/formulas?q=回流验方ZZ").json()
+    assert any(i["canonical_name"] == "回流验方ZZ" for i in listed["items"])
+
+
 def test_decision_note_column_is_created_by_idempotent_ddl(db_session):
     """旧库升级路径：IDEMPOTENT_DDL 必须补出 decision_note（重复执行幂等）。"""
     from sqlalchemy import text

@@ -112,7 +112,30 @@ def load_corpus(session: Session, corpus) -> LoadSummary:
     _insert(session, models.Formula, formula_rows, ["canonical_name"],
             lambda ex: {**_no_downgrade(ex), "anchor": ex.anchor, "kind": ex.kind})
     formula_id = _key_map(session, models.Formula, ["canonical_name"])
+
+    # ---- 人工确认独立方回流（confirmed_new → formula 实体，2026-12-24）----
+    # 仅建 formula 行（status=confirmed、anchor=admin_confirmed），不造组成/剂量/证据；
+    # 已存在的同名方一律 DO NOTHING，不覆盖 ETL 的 anchor/status。未确认或改判的行不建方；
+    # 已建过的 admin_confirmed 方在改判后不会被自动删除（与 ETL 方表只增不删的现状一致）。
+    admin_confirmed: dict[str, dict[str, Any]] = {}
+    for row in session.scalars(
+            select(models.PendingFormulaName)
+            .where(models.PendingFormulaName.decision == "confirmed_new")
+            .order_by(models.PendingFormulaName.id)):
+        name = (row.decided_name or "").strip()
+        if not name or name in admin_confirmed:
+            continue
+        source = f"{row.doc}#{row.source_row_no}" if row.source_row_no is not None else row.doc
+        admin_confirmed[name] = {
+            "canonical_name": name, "anchor": "admin_confirmed", "status": "confirmed",
+            "kind": "single", "note": f"人工确认独立方：{row.raw_name}（{source}）",
+        }
+    new_admin_rows = [r for n, r in admin_confirmed.items() if n not in formula_id]
+    _insert(session, models.Formula, new_admin_rows, ["canonical_name"])
+    if new_admin_rows:
+        formula_id = _key_map(session, models.Formula, ["canonical_name"])
     summary.counts["formula"] = len(formula_id)
+    summary.counts["admin_confirmed_formula"] = len(new_admin_rows)
 
     # ---- formula_alias（M2 补录：加减方谱系 + 汤方尾巴）----
     alias_rows = [{"formula_id": formula_id[r.formula_name], "name": r.name,

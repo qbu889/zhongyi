@@ -194,8 +194,8 @@ export function PendingTable({ items, total, onChanged }: {
                     )}
                     {open?.mode === "new" && (
                       <div className="mt-2 space-y-1">
-                        {/* 闭集文案，逐字（规格 §6：confirmed_new 只写 decided_name，不建 formula 行）。 */}
-                        <p className="text-xs text-cinnabar">仅登记，不建方：ETL 读取判定结果建方属下一轮范围。</p>
+                        {/* confirmed_new 只登记决定；下次重建索引时 ETL 按 decided_name 建 formula 行（无组成/剂量）。 */}
+                        <p className="text-xs text-cinnabar">仅登记判定：下次重建索引（需强制重建）时按规范方名建立方剂记录，不生成组成与剂量。</p>
                         <label className="block text-xs" htmlFor={`name-${row.id}`}>规范方名</label>
                         <input id={`name-${row.id}`} value={open.name}
                           className="w-40 rounded border border-line px-2 py-1 text-sm"

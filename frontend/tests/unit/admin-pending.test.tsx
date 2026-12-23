@@ -134,13 +134,13 @@ describe("PendingTable 三个判定动作", () => {
     expect(posts).toBe(0);
   });
 
-  it("确认独立方的表单里原话显示「仅登记，不建方」", async () => {
+  it("确认独立方的表单原话说明：仅登记，下次重建时按规范方名建方", async () => {
     const user = userEvent.setup();
     render(<PendingTable items={[item]} total={1} onChanged={() => {}} />);
     await user.click(screen.getByRole("button", { name: "确认为独立方" }));
-    expect(screen.getByText(/仅登记，不建方/)).toBeInTheDocument();
+    expect(screen.getByText(/仅登记判定/)).toBeInTheDocument();
     // 后端 confirmed_new 只写 decided_name，不建 formula 行（admin.py:278）——表单也不给建方暗示。
-    expect(screen.getByText("仅登记，不建方：ETL 读取判定结果建方属下一轮范围。")).toBeInTheDocument();
+    expect(screen.getByText("仅登记判定：下次重建索引（需强制重建）时按规范方名建立方剂记录，不生成组成与剂量。")).toBeInTheDocument();
   });
 
   it("判噪声需二次确认后才提交，且请求体只有 action", async () => {
