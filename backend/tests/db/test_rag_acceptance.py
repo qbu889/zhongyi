@@ -67,3 +67,14 @@ def test_dose_states_are_never_silently_filled(indexed):
 def test_low_score_is_refused_not_answered(indexed):
     ans = _answer(indexed, "乳腺癌靶向药有哪些")
     assert ans["status"] == "refused"
+
+
+def test_risk_notice_only_on_syndrome_and_composite(indexed):
+    """E2-③：A/F 辨证/定方/克数链路必须带风险人群提示，B/C/D/E 不滥用。"""
+    a = _answer(indexed, "咳嗽气喘痰白不能平躺")       # A 辨证
+    assert a["intent"] == "A" and a["status"] != "refused"
+    assert a["risk_notice"] and a["risk_notice"].startswith("风险人群提示")
+    for q in ("桂枝汤", "桂枝", "风池", "问11"):          # B/C/D/E
+        ans = _answer(indexed, q)
+        assert ans["status"] != "refused"
+        assert ans["risk_notice"] is None

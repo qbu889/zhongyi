@@ -184,7 +184,7 @@ def _spy_search(monkeypatch, real_search):
 
 
 def test_chat_accepts_intake_and_never_asks_again(indexed_client, db_session, monkeypatch):
-    from app.db.models import ChatMessage, QaLog
+    from app.db.models import ChatMessage, ChatSession, QaLog
     from app.search import retriever as retriever_mod
     from sqlalchemy import select
 
@@ -201,8 +201,9 @@ def test_chat_accepts_intake_and_never_asks_again(indexed_client, db_session, mo
     # intake 轮绝不自动进入 needs_more_info（spec §5.1/§5.3）
     assert resp.json()["answer"]["status"] in ("answered", "refused")
     # spec §5.2：落库的是摘要原文，拼接只用于检索（只取 user 行，assistant 行无 text 键）
+    chat = db_session.scalar(select(ChatSession).where(ChatSession.token == sid))
     texts = list(db_session.scalars(select(ChatMessage.content["text"].as_string())
-                                    .where(ChatMessage.session_id == sid,
+                                    .where(ChatMessage.session_id == chat.id,
                                            ChatMessage.role == "user")
                                     .order_by(ChatMessage.id)))
     assert texts[-1] == summary
@@ -227,3 +228,23 @@ def test_stream_accepts_intake_flag(indexed_client, monkeypatch):
     meta = events[0][1]
     assert meta["status"] in ("answered", "refused")
     assert captured and all("常年喝牛奶 小腿肿痛" in q for q in captured)
+
+
+def test_session_public_id_is_opaque_token_not_numeric_id(indexed_client, db_session):
+    """E2-①：对外只暴露随机 token；旧数字 id 链接不可访问，会话列表/历史也只回 token。"""
+    from app.db.models import ChatSession
+    from sqlalchemy import select
+
+    data = indexed_client.post("/api/chat", json={"question": "桂枝汤"}).json()
+    token = data["session_id"]
+    assert isinstance(token, str) and len(token) >= 16 and not token.isdigit()
+    chat = db_session.scalar(select(ChatSession).where(ChatSession.token == token))
+    assert chat is not None
+    # 旧数字 id 链接（可枚举）不能再读写/删除会话
+    assert indexed_client.get(f"/api/chat/{chat.id}").status_code == 404
+    assert indexed_client.delete(f"/api/chat/{chat.id}").status_code == 404
+    hist = indexed_client.get(f"/api/chat/{token}").json()
+    assert hist["session_id"] == token
+    listed = indexed_client.get("/api/chat/sessions").json()["items"]
+    assert listed[0]["id"] == token
+    assert all(not str(item["id"]).isdigit() for item in listed)

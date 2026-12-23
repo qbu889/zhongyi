@@ -12,7 +12,7 @@ export function SessionSidebar({
   refreshKey = 0,
   onNewSession,
 }: {
-  currentId: number | null;
+  currentId: string | null;
   refreshKey?: number;
   // 「新会话」被点时让父级面板复位状态。不 preventDefault：路由同步时
   // 仍然走真实的 /chat 服务端导航（spec §7.7）。
@@ -20,10 +20,10 @@ export function SessionSidebar({
 }) {
   const router = useRouter();
   const [items, setItems] = useState<SessionItem[]>([]);
-  const [confirming, setConfirming] = useState<number | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   // 删除在飞中的会话 id：只允许一个 DELETE，避免双击重复删除。
-  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   // 删除失败：行留在确认态并给出行内错误，用户可重试或取消。
   const [deleteFailed, setDeleteFailed] = useState(false);
 
@@ -35,7 +35,7 @@ export function SessionSidebar({
 
   useEffect(load, [load, refreshKey]);
 
-  async function remove(id: number) {
+  async function remove(id: string) {
     if (deletingId !== null) return;
     setDeletingId(id);
     setDeleteFailed(false);
@@ -74,7 +74,7 @@ export function SessionSidebar({
             className={`rounded border p-2 ${
               item.id === currentId ? "border-cinnabar bg-cinnabar/5" : "border-line"
             }`}>
-            <Link href={`/chat/${item.id}`}
+            <Link href={`/chat/${encodeURIComponent(item.id)}`}
               aria-current={item.id === currentId ? "page" : undefined}
               className="block truncate font-medium hover:text-cinnabar">
               {item.title}

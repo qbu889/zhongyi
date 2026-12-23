@@ -16,6 +16,7 @@ import { useChatTurn } from "@/components/chat/useChatTurn";
 import {
   chatReducer, initialChatState, type ChatState, type Turn,
 } from "@/lib/chatReducer";
+import { RISK_ACK_KEY, RISK_ACK_TEXT } from "@/lib/constants";
 import type { Citation } from "@/lib/types";
 
 function announcementFor(turn: Turn | undefined): string {
@@ -40,7 +41,7 @@ export function ChatPanel({
   initialTurns = [],
   initialQuestion = "",
 }: {
-  initialSessionId?: number | null;
+  initialSessionId?: string | null;
   initialTurns?: Turn[];
   initialQuestion?: string;
 }) {
@@ -50,16 +51,32 @@ export function ChatPanel({
     turns: initialTurns,
   } satisfies ChatState);
   const [activeCitation, setActiveCitation] = useState<Citation | null>(null);
+  // E2-③：首次使用必须完成资质/风险确认（勾选 + 确认按钮），本地持久化。
+  const [riskAcked, setRiskAcked] = useState(false);
+  const [riskChecked, setRiskChecked] = useState(false);
+  const [riskAckHint, setRiskAckHint] = useState(false);
   const [sidebarKey, setSidebarKey] = useState(0);
   const nextId = useRef(0);
   const refreshSessions = useCallback(() => setSidebarKey((key) => key + 1), []);
   const { run, stop } = useChatTurn(dispatch, refreshSessions);
 
+  useEffect(() => {
+    try {
+      setRiskAcked(window.localStorage.getItem(RISK_ACK_KEY) === "1");
+    } catch {
+      // 隐私模式/禁用 storage：保持未确认态，仅本次会话内确认。
+    }
+  }, []);
+
   const sendQuestion = useCallback((
     question: string,
     options?: { intake?: boolean; display?: string },
   ) => {
-    if (state.pending) return;
+    if (state.pending) return false;
+    if (!riskAcked) {
+      setRiskAckHint(true);
+      return false;
+    }
     const id = `turn-${Date.now()}-${nextId.current++}`;
     dispatch({
       type: "send", id, question,
@@ -67,7 +84,8 @@ export function ChatPanel({
       intake: options?.intake ?? false,
     });
     void run(id, question, state.sessionId, options?.intake ?? false);
-  }, [run, state.pending, state.sessionId]);
+    return true;
+  }, [run, state.pending, state.sessionId, riskAcked]);
 
   useEffect(() => {
     const pathname = window.location.pathname;
@@ -76,11 +94,11 @@ export function ChatPanel({
       if (pathname === "/chat") return;
       // 仍停在 /chat/<id>（侧栏与 router 状态脱钩的兜底）：写回 /chat。
       // 有轮次在飞时绝不改 URL，也绝不动这一轮的数据。
-      if (state.pending || !/^\/chat\/\d+$/.test(pathname)) return;
+      if (state.pending || !/^\/chat\/[A-Za-z0-9_-]+$/.test(pathname)) return;
       window.history.replaceState(historyState(), "", "/chat");
       return;
     }
-    const path = `/chat/${state.sessionId}`;
+    const path = `/chat/${encodeURIComponent(state.sessionId)}`;
     if (pathname !== path) {
       window.history.replaceState(historyState(), "", path);
     }
@@ -92,7 +110,7 @@ export function ChatPanel({
     if (state.pending) return;
     dispatch({ type: "hydrate", sessionId: null, turns: [] });
     const pathname = window.location.pathname;
-    if (/^\/chat\/\d+$/.test(pathname)) {
+    if (/^\/chat\/[A-Za-z0-9_-]+$/.test(pathname)) {
       window.history.replaceState(historyState(), "", "/chat");
     }
   }, [state.pending]);
@@ -163,6 +181,13 @@ export function ChatPanel({
                 )}
                 {turn.answer?.status === "needs_more_info"
                   && !turn.intakeSkipped && !turn.intakeSubmitted && (
+                  <>
+                  {turn.answer.risk_notice && (
+                    <p data-testid="risk-notice" role="note"
+                      className="mt-2 rounded border border-amber-500/60 bg-amber-50 p-2 text-sm text-amber-900">
+                      {turn.answer.risk_notice}
+                    </p>
+                  )}
                   <IntakeCard followup={turn.answer.followup} initialText={turn.displayQuestion}
                     onSubmit={(summary) => {
                       // 提交后清空卡片，摘要作为新的用户消息重新进入辨证链（spec §8.4）。
@@ -174,6 +199,7 @@ export function ChatPanel({
                       });
                     }}
                     onSkip={() => dispatch({ type: "skip_intake", id: turn.id })} />
+                  </>
                 )}
                 {/* M6 Task 6 修复轮 1（评审裁决 2/3）：skip 兜底渲染（提示条 + 第二张拒答卡）
                     按 spec §4.3 只服务 needs_more_info 轮——refused 轮上面已经有自己的拒答卡，
@@ -228,6 +254,35 @@ export function ChatPanel({
             </div>
           ))}
         </div>
+        {!riskAcked && (
+          <section data-testid="risk-ack" aria-label="使用前资质与风险确认"
+            className="mt-4 rounded border border-amber-500/60 bg-amber-50 p-3 text-sm text-amber-900">
+            <h2 className="font-semibold">使用前确认（资质与风险人群提示）</h2>
+            <p className="mt-1 text-xs leading-relaxed">{RISK_ACK_TEXT}</p>
+            <label className="mt-2 flex items-start gap-2">
+              <input type="checkbox" data-testid="risk-ack-checkbox"
+                checked={riskChecked}
+                onChange={(event) => {
+                  setRiskChecked(event.target.checked);
+                  if (event.target.checked) setRiskAckHint(false);
+                }}
+                className="mt-0.5" />
+              <span>我已阅读并理解上述内容，仅将本系统用于学习与研究参考，不替代执业中医师面诊</span>
+            </label>
+            <button type="button" data-testid="risk-ack-submit" disabled={!riskChecked}
+              onClick={() => {
+                if (!riskChecked) { setRiskAckHint(true); return; }
+                try { window.localStorage.setItem(RISK_ACK_KEY, "1"); } catch { /* 同读 */ }
+                setRiskAcked(true);
+              }}
+              className="mt-2 rounded bg-cinnabar px-3 py-1 text-sm text-paper disabled:opacity-40">
+              确认并继续
+            </button>
+            {riskAckHint && !riskChecked && (
+              <p role="alert" className="mt-2 text-xs text-cinnabar">请先勾选确认后再提问。</p>
+            )}
+          </section>
+        )}
         <Composer pending={state.pending} initialValue={initialQuestion}
           onSend={sendQuestion} onStop={stop} />
         <div data-testid="chat-live" role="status" aria-live="polite" className="sr-only">{announcement}</div>

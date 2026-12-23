@@ -156,9 +156,9 @@ describe("sse", () => {
                    { status: 200, headers: { "Content-Type": "text/event-stream" } })));
     vi.stubGlobal("fetch", fetchMock);
 
-    await streamChat("主诉补充（问诊卡）：脉=异常", 3, {}, undefined, true);
+    await streamChat("主诉补充（问诊卡）：脉=异常", "tok_session_000003", {}, undefined, true);
     const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
-    expect(body).toEqual({ question: "主诉补充（问诊卡）：脉=异常", session_id: 3, intake: true });
+    expect(body).toEqual({ question: "主诉补充（问诊卡）：脉=异常", session_id: "tok_session_000003", intake: true });
 
     await streamChat("桂枝汤", null, {});
     expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)).intake).toBe(false);

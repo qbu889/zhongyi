@@ -15,5 +15,6 @@ export function answerToMarkdown(answer: Answer): string {
     })
     .map((citation, index) => `[${index + 1}] ${citation.title}（${citation.anchor}）`)
     .join("\n");
-  return `# ${answer.headline}\n\n${body}\n\n## 出处\n${refs}\n\n---\n${answer.disclaimer}\n`;
+  const risk = answer.risk_notice ? `\n\n> ${answer.risk_notice}` : "";
+  return `# ${answer.headline}${risk}\n\n${body}\n\n## 出处\n${refs}\n\n---\n${answer.disclaimer}\n`;
 }

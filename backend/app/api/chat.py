@@ -31,12 +31,12 @@ class MessageOut(BaseModel):
 
 
 class ChatHistory(BaseModel):
-    session_id: int
+    session_id: str
     messages: list[MessageOut]
 
 
 class SessionItem(BaseModel):
-    id: int
+    id: str              # 对外会话 token（capability URL），不是数据库自增 id
     title: str
     last_activity_at: datetime
     message_count: int
@@ -60,6 +60,15 @@ def _session_title(session: Session, session_id: int) -> str:
     return text[:30] + ("…" if len(text) > 30 else "")
 
 
+def _resolve_session(session: Session, token: str) -> ChatSession:
+    """路径/请求体里的会话标识一律是随机 token；数字 id 不再对外暴露。"""
+    chat = session.scalar(select(ChatSession).where(ChatSession.token == token))
+    if chat is None:
+        raise HTTPException(404, detail={"code": "session_not_found",
+                                         "message": "会话不存在或链接已失效"})
+    return chat
+
+
 # 必须放在 `@router.get("/{session_id}")` 之前
 @router.get("/sessions", response_model=SessionListResponse)
 def list_sessions(
@@ -71,36 +80,35 @@ def list_sessions(
     rows = session.execute(
         select(
             ChatSession.id,
+            ChatSession.token,
             func.max(ChatMessage.id).label("last_msg_id"),
             func.max(ChatMessage.created_at).label("last_at"),
             func.count(ChatMessage.id).label("cnt"),
         )
         .outerjoin(ChatMessage, ChatMessage.session_id == ChatSession.id)
-        .group_by(ChatSession.id)
+        .group_by(ChatSession.id, ChatSession.token)
         .order_by(func.coalesce(func.max(ChatMessage.id), 0).desc(),
                   ChatSession.id.desc())
         .limit(limit).offset(offset)).all()
 
     items = []
-    for sid, _last_msg_id, last_at, cnt in rows:
+    for sid, token, _last_msg_id, last_at, cnt in rows:
         chat = session.get(ChatSession, sid)
         items.append(SessionItem(
-            id=sid, title=_session_title(session, sid),
+            id=token, title=_session_title(session, sid),
             last_activity_at=last_at or chat.created_at, message_count=cnt))
     return SessionListResponse(total=total, limit=limit, offset=offset, items=items)
 
 
 @router.delete("/{session_id}", status_code=204)
-def delete_session(session_id: int, session: Session = Depends(get_session)):
-    chat = session.get(ChatSession, session_id)
-    if chat is None:
-        raise HTTPException(404, detail={"code": "session_not_found", "id": session_id})
-    session.execute(update(QaLog).where(QaLog.session_id == session_id)
-                    .values(session_id=None))
+def delete_session(session_id: str, session: Session = Depends(get_session)):
+    chat = _resolve_session(session, session_id)
+    sid = chat.id
+    session.execute(update(QaLog).where(QaLog.session_id == sid).values(session_id=None))
     # 反馈行保留（bad case 不因删会话而丢），只解除外键引用
-    session.execute(update(AnswerLog).where(AnswerLog.session_id == session_id)
+    session.execute(update(AnswerLog).where(AnswerLog.session_id == sid)
                     .values(session_id=None, message_id=None))
-    session.execute(delete(ChatMessage).where(ChatMessage.session_id == session_id))
+    session.execute(delete(ChatMessage).where(ChatMessage.session_id == sid))
     session.delete(chat)
     session.commit()
     return Response(status_code=204)
@@ -108,8 +116,9 @@ def delete_session(session_id: int, session: Session = Depends(get_session)):
 
 @router.post("", response_model=ChatResponse)
 def chat(payload: ChatRequest, session: Session = Depends(get_session)):
+    sid = _resolve_session(session, payload.session_id).id if payload.session_id else None
     try:
-        resp = answer_question(session, payload.question, session_id=payload.session_id,
+        resp = answer_question(session, payload.question, session_id=sid,
                                intake=payload.intake)
     except retriever.IndexNotReady:
         raise HTTPException(409, detail={"code": "index_not_ready",
@@ -123,15 +132,14 @@ def chat(payload: ChatRequest, session: Session = Depends(get_session)):
 
 
 @router.get("/{session_id}", response_model=ChatHistory)
-def history(session_id: int, session: Session = Depends(get_session)):
-    if session.get(ChatSession, session_id) is None:
-        raise HTTPException(404, detail={"code": "session_not_found", "id": session_id})
+def history(session_id: str, session: Session = Depends(get_session)):
+    chat = _resolve_session(session, session_id)
     rows = list(session.scalars(
-        select(ChatMessage).where(ChatMessage.session_id == session_id)
+        select(ChatMessage).where(ChatMessage.session_id == chat.id)
         .order_by(ChatMessage.id)))
     feedback_by_msg = {row.message_id: row for row in session.scalars(
         select(AnswerLog).where(AnswerLog.message_id.in_([m.id for m in rows])))}
-    return ChatHistory(session_id=session_id, messages=[
+    return ChatHistory(session_id=chat.token, messages=[
         MessageOut(id=m.id, role=m.role, content=m.content, created_at=m.created_at,
                    feedback=(FeedbackOut(vote=feedback_by_msg[m.id].vote,
                                          reason=feedback_by_msg[m.id].reason)
@@ -151,7 +159,7 @@ class FeedbackBody(BaseModel):
 
 @router.post("/{session_id}/messages/{message_id}/feedback")
 def submit_feedback(
-    session_id: int,
+    session_id: str,
     message_id: int,
     body: FeedbackBody,
     session: Session = Depends(get_session),
@@ -169,13 +177,15 @@ def submit_feedback(
     if reason is not None and len(reason) > FEEDBACK_REASON_MAX:
         raise HTTPException(422, detail={"code": "invalid_feedback_payload",
                                          "message": f"原因最多 {FEEDBACK_REASON_MAX} 字"})
+    chat = _resolve_session(session, session_id)
+    sid = chat.id
     msg = session.get(ChatMessage, message_id)
-    if msg is None or msg.session_id != session_id or msg.role != "assistant":
+    if msg is None or msg.session_id != sid or msg.role != "assistant":
         raise HTTPException(404, detail={"code": "message_not_found",
                                          "message": "该回答消息不存在"})
     question = session.scalars(
         select(ChatMessage.content)
-        .where(ChatMessage.session_id == session_id, ChatMessage.role == "user",
+        .where(ChatMessage.session_id == sid, ChatMessage.role == "user",
                ChatMessage.id < message_id)
         .order_by(ChatMessage.id.desc()).limit(1)).first()
     query = (question or {}).get("text", "") if isinstance(question, dict) else ""
@@ -183,7 +193,7 @@ def submit_feedback(
     refs = [{"ref_type": c.get("ref_type"), "ref_id": c.get("ref_id")}
             for c in (content.get("citations") or []) if isinstance(c, dict)]
     values = {
-        "message_id": message_id, "session_id": session_id, "query": query,
+        "message_id": message_id, "session_id": sid, "query": query,
         "intent_class": content.get("intent") or "",
         "evidence_refs": refs, "refused": content.get("status") == "refused",
         "vote": vote, "reason": reason,
@@ -197,8 +207,10 @@ def submit_feedback(
 
 @router.post("/stream")
 def chat_stream(payload: ChatRequest, session: Session = Depends(get_session)):
+    sid = _resolve_session(session, payload.session_id).id if payload.session_id else None
+
     def gen():
         yield from stream_events(session, payload.question,
-                                 session_id=payload.session_id, intake=payload.intake)
+                                 session_id=sid, intake=payload.intake)
 
     return StreamingResponse(gen(), media_type="text/event-stream")

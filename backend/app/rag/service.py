@@ -152,6 +152,9 @@ def answer_question(session, question: str, *, session_id: int | None = None,
     kind = intent_mod.classify(session, text)
     answer = _answer_struct(session, text, kind, indexer_default_embedder(), intake=intake)
     answer.intent = answer.intent or kind.value
+    # E2-③：A（辨证）/ F（复合问诊）链路只要不是拒答，一律附加风险人群提示。
+    if kind in (intent_mod.Intent.syndrome, intent_mod.Intent.composite) and answer.status != "refused":
+        answer.risk_notice = gate.RISK_NOTICE
     # builders（A:275 / F:313）把喂进去的 query 原样写成 headline——intake 轮即拼接句，
     # 会随 model_dump 落进 ChatMessage 被当前端回答标题渲染。intake 轮标题回到原始主诉；
     # 拒答轮保持 REFUSAL_HEADLINE 固定文案，needs_more_info 在 intake 下不会出现。
@@ -175,7 +178,7 @@ def answer_question(session, question: str, *, session_id: int | None = None,
                       refused=answer.status == "refused",
                       top_score=answer.top_score, hit_count=len(answer.citations)))
     session.flush()
-    return ChatResponse(session_id=chat.id, message_id=msg.id, answer=answer)
+    return ChatResponse(session_id=chat.token, message_id=msg.id, answer=answer)
 
 
 def _stream_error(exc: Exception) -> dict:

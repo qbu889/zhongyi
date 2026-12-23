@@ -2,6 +2,13 @@ import { expect, test } from "@playwright/test";
 
 import { blocking } from "./a11y-helpers";
 
+// E2-③：无障碍扫描中的对话发送用例默认已完成资质确认；门禁本身由 chat.spec 专测。
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    try { window.localStorage.setItem("zhongyi_risk_ack_v1", "1"); } catch { /* ignore */ }
+  });
+});
+
 for (const path of [
   "/chat", "/formulas", "/herbs", "/acupoints", "/cases",
   "/framework", "/admin", "/this-route-does-not-exist",

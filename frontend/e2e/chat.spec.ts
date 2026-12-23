@@ -2,6 +2,13 @@ import { expect, test, type Page } from "@playwright/test";
 
 test.describe.configure({ mode: "serial" });
 
+// E2-③ 资质确认：既有用例默认视为用户已确认；专项门禁用例自行移除后再验证。
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    try { window.localStorage.setItem("zhongyi_risk_ack_v1", "1"); } catch { /* ignore */ }
+  });
+});
+
 async function ask(page: Page, question: string) {
   await page.goto("/chat");
   // 提交走 Composer 的 Enter 分支（非 Shift 且非输入法组合态即提交，见
@@ -19,6 +26,8 @@ test("状态机、进度、角标与抽屉", async ({ page }) => {
   await expect(page.getByTestId("answer-body")).toBeVisible();
   await expect(page.getByTestId("answer-body")).toContainText("射干麻黄汤");
   await expect(page.getByTestId("answer-body")).toContainText("本回答基于本地蒸馏语料整理");
+  // E2-③：A 辨证/定方/克数链路必须带风险人群提示。
+  await expect(page.getByTestId("risk-notice")).toContainText("风险人群提示");
 
   const firstSup = page.getByTestId("citation-sup").first();
   const citationTitle = ((await firstSup.getAttribute("aria-label")) ?? "").replace("查看出处 ", "");
@@ -151,9 +160,9 @@ test("拒答卡：无自由发挥、原文兜底抽屉可用、候选 chips 对�
 
   // §6.7 第 2 项的「候选 chips」：数量与标题都必须等于这一轮后端下发的 answer.candidates，
   // 所以从已落定的会话 URL 回读历史，而不是在测试里写死名字。
-  await expect(page).toHaveURL(/\/chat\/\d+$/, { timeout: 30_000 });
-  const sessionId = Number(/\/chat\/(\d+)$/.exec(page.url())?.[1]);
-  expect(sessionId, "拒答轮也要落定会话语句 URL").toBeGreaterThan(0);
+  await expect(page).toHaveURL(/\/chat\/[A-Za-z0-9_-]{16,64}$/, { timeout: 30_000 });
+  const sessionId = /\/chat\/([A-Za-z0-9_-]{16,64})$/.exec(page.url())?.[1] ?? "";
+  expect(sessionId, "拒答轮也要落定会话语句 URL").toMatch(/^[A-Za-z0-9_-]{16,64}$/);
   const history = await (await request.get(`/api/chat/${sessionId}`)).json();
   const assistant = [...history.messages].reverse()
     .find((item: { role: string }) => item.role === "assistant");
@@ -221,7 +230,7 @@ test("问诊卡：键盘选择并提交", async ({ page }) => {
 
 test("会话：URL 落定、回放与删除", async ({ page }) => {
   await ask(page, "桂枝汤");
-  await expect(page).toHaveURL(/\/chat\/\d+$/, { timeout: 30_000 });
+  await expect(page).toHaveURL(/\/chat\/[A-Za-z0-9_-]{16,64}$/, { timeout: 30_000 });
   await expect(page.getByTestId("answer-body")).toBeVisible();
 
   // 侧栏列表是在 done 之后异步刷新的：用 first() 会按列表顺序赌一把（长跑过的
@@ -247,9 +256,9 @@ test("会话：URL 落定、回放与删除", async ({ page }) => {
 // 入口；本用例刻意不断言 Back/Forward 语义。
 test("新会话：真实浏览器里清空转录并重启会话机制", async ({ page }) => {
   await ask(page, "桂枝汤");
-  await expect(page).toHaveURL(/\/chat\/\d+$/, { timeout: 30_000 });
+  await expect(page).toHaveURL(/\/chat\/[A-Za-z0-9_-]{16,64}$/, { timeout: 30_000 });
   await expect(page.getByTestId("answer-body")).toBeVisible();
-  const firstId = /\/chat\/(\d+)$/.exec(page.url())?.[1];
+  const firstId = /\/chat\/([A-Za-z0-9_-]{16,64})$/.exec(page.url())?.[1];
   expect(firstId, "首问后要落定会话语句 URL").toBeTruthy();
 
   const currentRow = page.locator('[data-testid="session-item"] a[aria-current="page"]');
@@ -264,9 +273,9 @@ test("新会话：真实浏览器里清空转录并重启会话机制", async ({
 
   // 复位没有打断会话机制：从干净状态再问一次，新的一轮落到另一个会话 id 上。
   await ask(page, "问11");
-  await expect(page).toHaveURL(/\/chat\/\d+$/, { timeout: 30_000 });
+  await expect(page).toHaveURL(/\/chat\/[A-Za-z0-9_-]{16,64}$/, { timeout: 30_000 });
   await expect(page.getByTestId("answer-body")).toBeVisible();
-  const secondId = /\/chat\/(\d+)$/.exec(page.url())?.[1];
+  const secondId = /\/chat\/([A-Za-z0-9_-]{16,64})$/.exec(page.url())?.[1];
   expect(secondId).toBeTruthy();
   expect(secondId).not.toBe(firstId);
   await expect(page.getByTestId("chat-transcript").getByTestId("message-user")).toHaveCount(1);
@@ -274,9 +283,9 @@ test("新会话：真实浏览器里清空转录并重启会话机制", async ({
 
 test("反馈：点踩+原因落库，刷新回显已选，管理端可按点踩筛选", async ({ page }) => {
   await ask(page, "桂枝汤");
-  await expect(page).toHaveURL(/\/chat\/\d+$/, { timeout: 30_000 });
+  await expect(page).toHaveURL(/\/chat\/[A-Za-z0-9_-]{16,64}$/, { timeout: 30_000 });
   await expect(page.getByTestId("answer-body")).toBeVisible();
-  const sid = /\/chat\/(\d+)$/.exec(page.url())?.[1];
+  const sid = /\/chat\/([A-Za-z0-9_-]{16,64})$/.exec(page.url())?.[1];
 
   await expect(page.getByTestId("feedback-buttons")).toHaveCount(1);
   await page.getByTestId("feedback-down").click();
@@ -305,4 +314,25 @@ test("反馈：点踩+原因落库，刷新回显已选，管理端可按点踩�
   const assistant2 = (await res2.json()).messages.find(
     (m: { role: string }) => m.role === "assistant");
   expect(assistant2.feedback).toEqual({ vote: "up", reason: null });
+});
+
+
+test("E2-③ 首次提问前必须完成资质与风险确认，确认后持久化", async ({ page }) => {
+  await page.addInitScript(() => {
+    try { window.localStorage.removeItem("zhongyi_risk_ack_v1"); } catch { /* ignore */ }
+  });
+  await page.goto("/chat");
+  await expect(page.getByTestId("risk-ack")).toBeVisible();
+  await page.getByTestId("composer").fill("桂枝汤");
+  await page.getByTestId("send").click();
+  await expect(page.getByTestId("risk-ack").getByRole("alert")).toContainText("请先勾选确认");
+  await expect(page.getByTestId("message-user")).toHaveCount(0);
+  await expect(page.getByTestId("composer")).toHaveValue("桂枝汤");
+
+  await page.getByTestId("risk-ack-checkbox").check();
+  await page.getByTestId("risk-ack-submit").click();
+  await expect(page.getByTestId("risk-ack")).toHaveCount(0);
+  expect(await page.evaluate(() => window.localStorage.getItem("zhongyi_risk_ack_v1"))).toBe("1");
+  await page.getByTestId("send").click();
+  await expect(page.getByTestId("answer-body")).toBeVisible({ timeout: 30_000 });
 });

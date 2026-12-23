@@ -71,16 +71,16 @@ describe("SessionSidebar", () => {
       http.get("/api/chat/sessions", () => HttpResponse.json({
         total: 2, limit: 50, offset: 0,
         items: [
-          { id: 2, title: "桂枝汤", last_activity_at: "2026-10-31T10:00:00", message_count: 4 },
-          { id: 1, title: "风池", last_activity_at: "2026-10-30T10:00:00", message_count: 2 },
+          { id: "tok_session_000002", title: "桂枝汤", last_activity_at: "2026-10-31T10:00:00", message_count: 4 },
+          { id: "tok_session_000001", title: "风池", last_activity_at: "2026-10-30T10:00:00", message_count: 2 },
         ],
       })),
-      http.delete("/api/chat/2", () => new HttpResponse(null, { status: 204 })),
+      http.delete("/api/chat/tok_session_000002", () => new HttpResponse(null, { status: 204 })),
     );
 
-    render(<SessionSidebar currentId={2} />);
+    render(<SessionSidebar currentId="tok_session_000002" />);
     const current = await screen.findByRole("link", { name: "桂枝汤" });
-    expect(current).toHaveAttribute("href", "/chat/2");
+    expect(current).toHaveAttribute("href", "/chat/tok_session_000002");
     expect(current).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "新会话" })).toHaveAttribute("href", "/chat");
 
@@ -98,17 +98,17 @@ describe("SessionSidebar", () => {
         sessionsCalls += 1;
         return HttpResponse.json({
           total: 1, limit: 50, offset: 0,
-          items: [{ id: 2, title: "桂枝汤", last_activity_at: "2026-10-31T10:00:00", message_count: 4 }],
+          items: [{ id: "tok_session_000002", title: "桂枝汤", last_activity_at: "2026-10-31T10:00:00", message_count: 4 }],
         });
       }),
-      http.delete("/api/chat/2", () => new HttpResponse(null, { status: 500 })),
+      http.delete("/api/chat/tok_session_000002", () => new HttpResponse(null, { status: 500 })),
     );
 
     // 只观察 console.error，不断言它：真正的守卫是「rejection 被 catch 住，
     // 用例得以带着错误文案正常跑完」——未处理的 rejection 会让 Vitest 直接判失败。
     const errorLog = vi.spyOn(console, "error");
 
-    render(<SessionSidebar currentId={2} />);
+    render(<SessionSidebar currentId="tok_session_000002" />);
     const row = (await screen.findByRole("link", { name: "桂枝汤" })).closest("li")!;
     await userEvent.click(within(row).getByRole("button", { name: "删除会话 桂枝汤" }));
     await userEvent.click(within(row).getByRole("button", { name: "确认" }));
@@ -136,18 +136,18 @@ describe("SessionSidebar", () => {
         return HttpResponse.json({
           total: 2, limit: 50, offset: 0,
           items: [
-            { id: 2, title: "桂枝汤", last_activity_at: "2026-10-31T10:00:00", message_count: 4 },
-            { id: 1, title: "风池", last_activity_at: "2026-10-30T10:00:00", message_count: 2 },
+            { id: "tok_session_000002", title: "桂枝汤", last_activity_at: "2026-10-31T10:00:00", message_count: 4 },
+            { id: "tok_session_000001", title: "风池", last_activity_at: "2026-10-30T10:00:00", message_count: 2 },
           ],
         });
       }),
-      http.delete("/api/chat/1", () => {
+      http.delete("/api/chat/tok_session_000001", () => {
         deleteCalls += 1;
         return new HttpResponse(null, { status: 204 });
       }),
     );
 
-    render(<SessionSidebar currentId={2} />);
+    render(<SessionSidebar currentId="tok_session_000002" />);
     const row = (await screen.findByRole("link", { name: "风池" })).closest("li")!;
     await userEvent.click(within(row).getByRole("button", { name: "删除会话 风池" }));
     await userEvent.click(within(row).getByRole("button", { name: "确认" }));
@@ -161,7 +161,7 @@ describe("SessionSidebar", () => {
 
   it("calls onNewSession when the 新会话 link is clicked, keeping its /chat href", async () => {
     const onNewSession = vi.fn();
-    render(<SessionSidebar currentId={2} onNewSession={onNewSession} />);
+    render(<SessionSidebar currentId="tok_session_000002" onNewSession={onNewSession} />);
 
     const link = await screen.findByRole("link", { name: "新会话" });
     expect(link).toHaveAttribute("href", "/chat");
@@ -176,16 +176,16 @@ describe("SessionSidebar", () => {
     server.use(
       http.get("/api/chat/sessions", () => HttpResponse.json({
         total: 1, limit: 50, offset: 0,
-        items: [{ id: 2, title: "桂枝汤", last_activity_at: "2026-10-31T10:00:00", message_count: 4 }],
+        items: [{ id: "tok_session_000002", title: "桂枝汤", last_activity_at: "2026-10-31T10:00:00", message_count: 4 }],
       })),
-      http.delete("/api/chat/2", async () => {
+      http.delete("/api/chat/tok_session_000002", async () => {
         deleteCalls += 1;
         await hanging;
         return new HttpResponse(null, { status: 204 });
       }),
     );
 
-    render(<SessionSidebar currentId={2} />);
+    render(<SessionSidebar currentId="tok_session_000002" />);
     const row = (await screen.findByRole("link", { name: "桂枝汤" })).closest("li")!;
     await userEvent.click(within(row).getByRole("button", { name: "删除会话 桂枝汤" }));
     await userEvent.click(within(row).getByRole("button", { name: "确认" }));

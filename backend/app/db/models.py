@@ -8,6 +8,7 @@
 - `formula_variant_pair` 是 ETL 物化产物，带 `algorithm_version`，不在请求路径算（D8）。
 """
 
+import secrets
 from datetime import datetime
 
 from pgvector.sqlalchemy import Vector
@@ -20,6 +21,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -260,10 +262,19 @@ class IndexVersion(Base):
     extract_rule_version: Mapped[str | None] = mapped_column(Text)
 
 
+def _new_session_token() -> str:
+    # 会话对外只暴露随机不透明 token（capability URL），避免数字 id 被遍历。
+    return secrets.token_urlsafe(24)
+
+
 class ChatSession(Base):
     __tablename__ = "chat_session"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    token: Mapped[str] = mapped_column(
+        Text, unique=True, default=_new_session_token,
+        # 原生 INSERT ... DEFAULT VALUES 也能拿到合法随机 token（32 位 hex）。
+        server_default=text("md5(random()::text || clock_timestamp()::text)"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
                                                 server_default=func.now())
 

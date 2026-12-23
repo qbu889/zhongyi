@@ -32,6 +32,8 @@ class Answer(BaseModel):
     candidates: list[Citation] = Field(default_factory=list)
     followup: list[str] = Field(default_factory=list)
     general_note: str | None = None    # D1：非本库内容只允许进此字段，M3 恒为 None
+    # E2-③：A/F 辨证/定方/克数链路的风险人群提示；非 A/F 或拒答为 None。
+    risk_notice: str | None = None
     disclaimer: str = ""
     prose: str = ""
     # M6：A/F 是否落到结构化经方。None=不适用（B/C/D/E 与拒答），
@@ -47,13 +49,13 @@ def citation_from_hit(h) -> Citation:
 
 class ChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=500)
-    session_id: int | None = None
+    session_id: str | None = None   # 对外会话 token（不是数据库自增 id）
     # M6：问诊摘要回填轮。True 时服务端把「上一条用户消息 + 摘要」拼成检索句，
     # 并且该轮不再自动进入 needs_more_info（spec §5.1/§5.3）。
     intake: bool = False
 
 
 class ChatResponse(BaseModel):
-    session_id: int
+    session_id: str
     message_id: int
     answer: Answer

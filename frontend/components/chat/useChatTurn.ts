@@ -14,7 +14,7 @@ export function useChatTurn(
 
   // intake 追加在参数表末尾且默认 false：既有调用（含 tests/unit/lib.test.ts）不受影响。
   const run = useCallback(async (
-    id: string, question: string, sessionId: number | null, intake = false,
+    id: string, question: string, sessionId: string | null, intake = false,
   ) => {
     let sawToken = false;
     let activeSession = sessionId;

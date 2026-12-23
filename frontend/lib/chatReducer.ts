@@ -17,7 +17,7 @@ export interface Turn {
   // 拒答卡上「补充问诊再查」的展开状态；本任务只定义，接线在 Task 6。
   intakeOpen: boolean;
   phase: TurnPhase;
-  sessionId: number | null;
+  sessionId: string | null;
   messageId: number | null;
   intent: string;
   progress: Progress | null;
@@ -33,7 +33,7 @@ export interface Turn {
 
 export interface ChatState {
   turns: Turn[];
-  sessionId: number | null;
+  sessionId: string | null;
   pending: boolean;
 }
 
@@ -51,7 +51,7 @@ export type ChatAction =
   | { type: "interrupt"; id: string }
   | { type: "skip_intake"; id: string }
   | { type: "submit_intake"; id: string }
-  | { type: "hydrate"; sessionId: number | null; turns: Turn[] };
+  | { type: "hydrate"; sessionId: string | null; turns: Turn[] };
 
 function phaseFor(status: AnswerStatus): TurnPhase {
   if (status === "refused") return "refused";

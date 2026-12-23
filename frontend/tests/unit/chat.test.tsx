@@ -34,7 +34,7 @@ const answer: Answer = {
   top_score: 1,
 };
 
-const done = { session_id: 7, message_id: 9, answer };
+const done = { session_id: "tok_session_000007", message_id: 9, answer };
 
 function apply(state: ChatState, ...actions: ChatAction[]): ChatState {
   return actions.reduce(chatReducer, state);
@@ -48,11 +48,11 @@ describe("chatReducer", () => {
 
     const meta = apply(sent, {
       type: "meta", id: "t1",
-      meta: { session_id: 7, intent: "B", status: "answered" },
+      meta: { session_id: "tok_session_000007", intent: "B", status: "answered" },
     });
     expect(meta.turns[0].phase).toBe("intent");
     expect(meta.turns[0].intent).toBe("B");
-    expect(meta.sessionId).toBe(7);
+    expect(meta.sessionId).toBe("tok_session_000007");
 
     const progress = apply(meta, {
       type: "progress", id: "t1", progress: { total: 2, by_type: { formula: 2 } },
@@ -114,7 +114,7 @@ describe("ChatPanel", () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => { release = resolve; });
     mockedStream.mockImplementation(async (_question, _sid, handlers: SseHandlers) => {
-      handlers.onMeta?.({ session_id: 7, intent: "B", status: "answered" });
+      handlers.onMeta?.({ session_id: "tok_session_000007", intent: "B", status: "answered" });
       handlers.onProgress?.({ total: 2, by_type: { formula: 2 } });
       handlers.onToken?.("桂枝汤：");
       await gate;
@@ -499,7 +499,7 @@ describe("ChatPanel", () => {
 
   it("renders a zero-hit progress line without the type breakdown", async () => {
     mockedStream.mockImplementation(async (_question, _sid, handlers: SseHandlers) => {
-      handlers.onMeta?.({ session_id: 7, intent: "B", status: "answered" });
+      handlers.onMeta?.({ session_id: "tok_session_000007", intent: "B", status: "answered" });
       handlers.onProgress?.({ total: 0, by_type: {} });
       handlers.onDone?.(done);
     });
@@ -544,7 +544,7 @@ describe("ChatPanel", () => {
     mockedStream
       .mockRejectedValueOnce(new Error("network"))
       .mockImplementationOnce(async (_question, _sid, handlers: SseHandlers) => {
-        handlers.onMeta?.({ session_id: 7, intent: "B", status: "answered" });
+        handlers.onMeta?.({ session_id: "tok_session_000007", intent: "B", status: "answered" });
         handlers.onDone?.(done);
       });
     render(<ChatPanel />);
@@ -568,11 +568,11 @@ describe("ChatPanel", () => {
     server.use(
       http.get("/api/chat/sessions", () => HttpResponse.json({
         total: 1, limit: 50, offset: 0,
-        items: [{ id: 7, title: "会话七", last_activity_at: "2026-10-31T10:00:00", message_count: 2 }],
+        items: [{ id: "tok_session_000007", title: "会话七", last_activity_at: "2026-10-31T10:00:00", message_count: 2 }],
       })),
     );
     mockedStream.mockImplementation(async (_question, _sid, handlers: SseHandlers) => {
-      handlers.onMeta?.({ session_id: 7, intent: "B", status: "answered" });
+      handlers.onMeta?.({ session_id: "tok_session_000007", intent: "B", status: "answered" });
       handlers.onDone?.(done);
     });
     render(<ChatPanel />);
@@ -583,7 +583,7 @@ describe("ChatPanel", () => {
     const rowLink = await within(sidebar).findByRole("link", { name: "会话七" });
     expect(rowLink).toHaveAttribute("aria-current", "page");
     expect(within(screen.getByTestId("chat-transcript")).getAllByTestId("message-user")).toHaveLength(1);
-    expect(window.location.pathname).toBe("/chat/7");
+    expect(window.location.pathname).toBe("/chat/tok_session_000007");
 
     await userEvent.click(within(sidebar).getByRole("link", { name: "新会话" }));
 
@@ -592,5 +592,40 @@ describe("ChatPanel", () => {
     ).not.toBeInTheDocument());
     expect(rowLink).not.toHaveAttribute("aria-current");
     expect(window.location.pathname).toBe("/chat");
+  });
+});
+
+describe("E2-③ 风险提示与资质确认", () => {
+  it("AnswerBody 仅在 answer.risk_notice 存在时高亮展示", async () => {
+    const { AnswerBody } = await import("@/components/chat/AnswerBody");
+    const { rerender } = render(
+      <AnswerBody answer={{ ...answer, risk_notice: "风险人群提示：孕妇请勿自行照方用药。" }}
+        onOpenCitation={() => {}} />);
+    expect(screen.getByTestId("risk-notice")).toHaveTextContent("孕妇请勿自行照方用药");
+    rerender(<AnswerBody answer={{ ...answer, risk_notice: null }} onOpenCitation={() => {}} />);
+    expect(screen.queryByTestId("risk-notice")).not.toBeInTheDocument();
+  });
+
+  it("未确认资质前不发送且保留输入；勾选确认后持久化并放行", async () => {
+    window.localStorage.removeItem("zhongyi_risk_ack_v1");
+    mockedStream.mockImplementation(async () => {});
+    render(<ChatPanel />);
+    const ack = await screen.findByTestId("risk-ack");
+    expect(ack).toBeVisible();
+
+    const composer = screen.getByTestId("composer");
+    await userEvent.type(composer, "桂枝汤{Enter}");
+    expect(mockedStream).not.toHaveBeenCalled();
+    expect(composer).toHaveValue("桂枝汤");
+    expect(screen.getByRole("alert")).toHaveTextContent("请先勾选确认");
+
+    expect(screen.getByTestId("risk-ack-submit")).toBeDisabled();
+    await userEvent.click(screen.getByTestId("risk-ack-checkbox"));
+    await userEvent.click(screen.getByTestId("risk-ack-submit"));
+    await waitFor(() => expect(screen.queryByTestId("risk-ack")).not.toBeInTheDocument());
+    expect(window.localStorage.getItem("zhongyi_risk_ack_v1")).toBe("1");
+
+    await userEvent.type(composer, "{Enter}");
+    await waitFor(() => expect(mockedStream).toHaveBeenCalledTimes(1));
   });
 });

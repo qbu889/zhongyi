@@ -32,7 +32,7 @@ export function parseSseFrame(frame: string): { event: string; data: unknown } |
 
 export async function streamChat(
   question: string,
-  sessionId: number | null,
+  sessionId: string | null,
   handlers: SseHandlers,
   signal?: AbortSignal,
   intake = false,

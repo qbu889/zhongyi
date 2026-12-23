@@ -55,12 +55,12 @@ export async function getSessions(limit = 50): Promise<SessionListResponse> {
   return apiGet(`/api/chat/sessions?limit=${limit}`);
 }
 
-export async function getHistory(sessionId: number): Promise<ChatHistory> {
-  return apiGet(`/api/chat/${sessionId}`);
+export async function getHistory(sessionId: string): Promise<ChatHistory> {
+  return apiGet(`/api/chat/${encodeURIComponent(sessionId)}`);
 }
 
-export async function deleteSession(sessionId: number): Promise<void> {
-  const res = await fetch(`/api/chat/${sessionId}`, { method: "DELETE" });
+export async function deleteSession(sessionId: string): Promise<void> {
+  const res = await fetch(`/api/chat/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
   if (!res.ok) throw await parseApiError(res);
 }
 
@@ -89,10 +89,10 @@ export async function createChat(payload: {
 export type FeedbackVote = "up" | "down";
 
 export async function sendFeedback(
-  sessionId: number,
+  sessionId: string,
   messageId: number,
   vote: FeedbackVote,
   reason?: string,
 ): Promise<{ message_id: number; vote: FeedbackVote; reason: string | null }> {
-  return apiPost(`/api/chat/${sessionId}/messages/${messageId}/feedback`, { vote, reason });
+  return apiPost(`/api/chat/${encodeURIComponent(sessionId)}/messages/${messageId}/feedback`, { vote, reason });
 }

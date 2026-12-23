@@ -16,7 +16,7 @@ export function FeedbackButtons({
   messageId,
   initial = null,
 }: {
-  sessionId: number;
+  sessionId: string;
   messageId: number;
   initial?: FeedbackInfo | null;
 }) {

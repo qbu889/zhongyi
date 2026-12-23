@@ -20,12 +20,12 @@ describe("FeedbackButtons (FR-15)", () => {
   it("👍 立即提交 {vote:'up'} 并标记已选", async () => {
     let body: unknown = null;
     server.use(
-      http.post("/api/chat/5/messages/9/feedback", async ({ request }) => {
+      http.post("/api/chat/tok_session_000005/messages/9/feedback", async ({ request }) => {
         body = await request.json();
         return HttpResponse.json({ message_id: 9, vote: "up", reason: null });
       }),
     );
-    render(<FeedbackButtons sessionId={5} messageId={9} />);
+    render(<FeedbackButtons sessionId="tok_session_000005" messageId={9} />);
     const up = screen.getByTestId("feedback-up");
     expect(up).toHaveAttribute("aria-pressed", "false");
     await userEvent.click(up);
@@ -39,13 +39,13 @@ describe("FeedbackButtons (FR-15)", () => {
   it("👎 立即提交并展开原因输入，提交原因走同一接口（改判/带原因）", async () => {
     const bodies: unknown[] = [];
     server.use(
-      http.post("/api/chat/5/messages/9/feedback", async ({ request }) => {
+      http.post("/api/chat/tok_session_000005/messages/9/feedback", async ({ request }) => {
         const json = await request.json() as { vote: string; reason?: string };
         bodies.push(json);
         return HttpResponse.json({ message_id: 9, vote: json.vote, reason: json.reason ?? null });
       }),
     );
-    render(<FeedbackButtons sessionId={5} messageId={9} />);
+    render(<FeedbackButtons sessionId="tok_session_000005" messageId={9} />);
     await userEvent.click(screen.getByTestId("feedback-down"));
     const input = await screen.findByTestId("feedback-reason");
     await userEvent.type(input, "剂量不对");
@@ -58,17 +58,17 @@ describe("FeedbackButtons (FR-15)", () => {
 
   it("失败时提示重试且不把按钮标成已选", async () => {
     server.use(
-      http.post("/api/chat/5/messages/9/feedback", () =>
+      http.post("/api/chat/tok_session_000005/messages/9/feedback", () =>
         HttpResponse.json({ detail: { code: "x", message: "boom" } }, { status: 500 })),
     );
-    render(<FeedbackButtons sessionId={5} messageId={9} />);
+    render(<FeedbackButtons sessionId="tok_session_000005" messageId={9} />);
     await userEvent.click(screen.getByTestId("feedback-up"));
     expect(await screen.findByTestId("feedback-error")).toBeInTheDocument();
     expect(screen.getByTestId("feedback-up")).toHaveAttribute("aria-pressed", "false");
   });
 
   it("已投票的历史消息回显选中态与原因", () => {
-    render(<FeedbackButtons sessionId={5} messageId={9}
+    render(<FeedbackButtons sessionId="tok_session_000005" messageId={9}
       initial={{ vote: "down", reason: "方向错了" }} />);
     expect(screen.getByTestId("feedback-down")).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByTestId("feedback-up")).toHaveAttribute("aria-pressed", "false");

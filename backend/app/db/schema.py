@@ -43,6 +43,14 @@ IDEMPOTENT_DDL = (
         CONSTRAINT answer_log_message_id_key UNIQUE (message_id)
     )""",
     "CREATE INDEX IF NOT EXISTS ix_answer_log_vote ON answer_log (vote)",
+    # E2-①（2026-12-23）：会话 URL 用不透明 token（capability URL），不再暴露可枚举的数字 id。
+    # 旧库先补列并回填随机值，再收紧 NOT NULL + 唯一索引。
+    "ALTER TABLE chat_session ADD COLUMN IF NOT EXISTS token TEXT",
+    "ALTER TABLE chat_session ALTER COLUMN token SET DEFAULT md5(random()::text || clock_timestamp()::text)",
+    "UPDATE chat_session SET token = md5(random()::text || id::text || clock_timestamp()::text) "
+    "|| md5(random()::text || id::text) WHERE token IS NULL OR token = ''",
+    "ALTER TABLE chat_session ALTER COLUMN token SET NOT NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ix_chat_session_token ON chat_session (token)",
 )
 
 

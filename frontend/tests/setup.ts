@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
-import { afterAll, afterEach, beforeAll } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach } from "vitest";
 
 import { server } from "./msw/server";
 
@@ -15,6 +15,10 @@ if (typeof globalThis.ResizeObserver === "undefined") {
 }
 
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
+// E2-③ 使用前资质确认：既有交互用例默认视为已确认；专项用例自行 clear 后验证门禁。
+beforeEach(() => {
+  window.localStorage.setItem("zhongyi_risk_ack_v1", "1");
+});
 afterEach(() => {
   cleanup();
   server.resetHandlers();

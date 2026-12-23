@@ -25,19 +25,21 @@ export interface Answer {
   candidates: Citation[];
   followup: string[];
   general_note: string | null;
+  /** E2-③：A/F 辨证/定方/克数链路的风险人群提示；其他回答为空 */
+  risk_notice?: string | null;
   disclaimer: string;
   prose: string;
   top_score: number | null;
 }
 
 export interface ChatResponse {
-  session_id: number;
+  session_id: string;
   message_id: number;
   answer: Answer;
 }
 
 export interface MetaEvent {
-  session_id: number;
+  session_id: string;
   intent: string;
   status: AnswerStatus;
 }
@@ -48,7 +50,7 @@ export interface Progress {
 }
 
 export interface SessionItem {
-  id: number;
+  id: string;   // 会话 token（capability URL）
   title: string;
   last_activity_at: string;
   message_count: number;
@@ -80,7 +82,7 @@ export interface ChatHistoryMessage {
 }
 
 export interface ChatHistory {
-  session_id: number;
+  session_id: string;
   messages: ChatHistoryMessage[];
 }
 

@@ -10,7 +10,7 @@ export function Composer({
 }: {
   pending: boolean;
   initialValue?: string;
-  onSend: (text: string) => void;
+  onSend: (text: string) => boolean | void;
   onStop: () => void;
 }) {
   const [value, setValue] = useState(initialValue);
@@ -20,8 +20,8 @@ export function Composer({
   const submit = () => {
     const text = value.trim();
     if (!text || pending) return;
-    onSend(text);
-    setValue("");
+    // 服务端/面板拒绝发送（如尚未完成资质确认）时保留输入，不清空用户已写的问句。
+    if (onSend(text) !== false) setValue("");
   };
 
   return (

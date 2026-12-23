@@ -18,7 +18,7 @@ def _seed(db_session, *, answer_content=None):
     a = ChatMessage(session_id=chat.id, role="assistant", content=content)
     db_session.add(a)
     db_session.flush()
-    return chat.id, q.id, a.id
+    return chat.token, q.id, a.id
 
 
 def test_feedback_created_snapshot_and_echoed_in_history(db_session, make_client):

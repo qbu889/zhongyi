@@ -37,6 +37,13 @@ export function AnswerBody({
           本地库未定出对应经方
         </p>
       )}
+      {/* E2-③：A/F 辨证/定方/克数链路的风险人群提示（服务端仅对 A/F 非拒答轮下发）。 */}
+      {answer.risk_notice && (
+        <p data-testid="risk-notice" role="note"
+          className="mt-2 rounded border border-amber-500/60 bg-amber-50 p-2 text-sm text-amber-900">
+          {answer.risk_notice}
+        </p>
+      )}
       {answer.sections.map((section) => (
         <section key={section.title} className="mt-3">
           <h4 className="text-sm font-semibold text-cinnabar">{section.title}</h4>
