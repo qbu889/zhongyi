@@ -66,6 +66,27 @@ def test_init_database_restores_dropped_columns_on_upgrade(init_db_url):
         eng.dispose()
 
 
+def test_init_database_purges_expired_query_text(init_db_url):
+    """E2-②：init_db 启动路径清空超过保留期的问答原文，保留统计行。"""
+    from datetime import datetime, timedelta, timezone
+
+    init_database(init_db_url, reindex=False)
+    eng = create_engine(init_db_url, future=True)
+    try:
+        old = datetime.now(timezone.utc) - timedelta(days=31)
+        with eng.begin() as conn:
+            conn.execute(text("INSERT INTO qa_log (query, intent, refused, top_score, hit_count, created_at) "
+                              "VALUES ('过期问题', 'B', false, 0.5, 1, :old)"), {"old": old})
+            conn.execute(text("INSERT INTO qa_log (query, intent, refused, top_score, hit_count) "
+                              "VALUES ('新问题', 'B', false, 0.5, 1)"))
+        result = init_database(init_db_url, reindex=False)
+        assert result["retention"]["qa_log_cleared"] == 1
+        with eng.connect() as conn:
+            assert conn.execute(text("SELECT query FROM qa_log ORDER BY id")).scalars().all() == ["", "新问题"]
+    finally:
+        eng.dispose()
+
+
 def test_init_database_builds_index_when_requested(init_db_url):
     first = init_database(init_db_url, reindex=True)
     assert first["reindex"] is not None

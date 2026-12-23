@@ -31,6 +31,11 @@ def init_database(url: str, *, reindex: bool = True) -> dict:
         with engine.begin() as conn:
             ensure_search_indexes(conn)
         out: dict = {"reindex": None}
+        # E2-②：启动时清理过期问答原文（保留统计字段），重复执行幂等。
+        from app.db.retention import purge_expired_queries
+        with Session(engine) as session:
+            out["retention"] = purge_expired_queries(session)
+            session.commit()
         if reindex:
             with Session(engine) as session:
                 report = run_reindex(session)

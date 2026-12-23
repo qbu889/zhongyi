@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     # origin，如 https://zhongyi.example.com）。留空时：写请求若带 Origin 头则要求与 Host 同源。
     admin_cookie_secure: bool = False
     admin_allowed_origins: str = ""
+    # E2-②（2026-12-24）：问答原文保留期（天）。到期后清空 qa_log.query /
+    # answer_log.query 与 reason，保留意图/拒答/命中/投票等统计字段。0 表示关闭清理。
+    query_retention_days: int = 30
     # 索引与查询共用同一个 embedder：`hashing`（默认，确定性词袋，无语义）或
     # `bge-m3`（真实模型，需已安装 sentence-transformers）。两者切一必须重建索引，
     # 四元组里的 embedding_model_version 会随之变成 `bge-m3`，查询侧版本不符即 503。

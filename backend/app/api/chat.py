@@ -8,6 +8,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.db.models import AnswerLog, ChatMessage, ChatSession, QaLog
+from app.db.retention import maybe_purge_expired_queries
 from app.db.session import get_session
 from app.rag.schemas import ChatRequest, ChatResponse
 from app.rag.service import answer_question, stream_events
@@ -116,6 +117,7 @@ def delete_session(session_id: str, session: Session = Depends(get_session)):
 
 @router.post("", response_model=ChatResponse)
 def chat(payload: ChatRequest, session: Session = Depends(get_session)):
+    maybe_purge_expired_queries(session)
     sid = _resolve_session(session, payload.session_id).id if payload.session_id else None
     try:
         resp = answer_question(session, payload.question, session_id=sid,
@@ -207,6 +209,8 @@ def submit_feedback(
 
 @router.post("/stream")
 def chat_stream(payload: ChatRequest, session: Session = Depends(get_session)):
+    if maybe_purge_expired_queries(session) is not None:
+        session.commit()
     sid = _resolve_session(session, payload.session_id).id if payload.session_id else None
 
     def gen():

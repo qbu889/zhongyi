@@ -69,7 +69,8 @@ def logs_refusals(
     limit = max(LOGS_LIMIT_MIN, min(limit, LOGS_LIMIT_MAX))
     rows = session.execute(
         select(QaLog.query, func.count(), func.max(QaLog.top_score))
-        .where(and_(QaLog.refused.is_(True), QaLog.created_at >= _since(window_days)))
+        .where(and_(QaLog.refused.is_(True), QaLog.created_at >= _since(window_days),
+                    QaLog.query != ""))   # 保留期清空后的原文不参与分组
         .group_by(QaLog.query)
         .order_by(func.count().desc(), QaLog.query.asc())
         .limit(limit)).all()

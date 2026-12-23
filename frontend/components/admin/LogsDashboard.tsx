@@ -214,7 +214,7 @@ export function LogsDashboard() {
               <td className="py-1 pr-2">{row.refused ? "是" : "否"}</td>
               <td className="py-1 pr-2">{row.top_score ?? "—"}</td>
               <td className="py-1 pr-2">{row.hit_count}</td>
-              <td className="py-1 break-all">{row.query}</td>
+              <td className="py-1 break-all">{row.query || "（已按保留期清除）"}</td>
             </tr>
           ))}</tbody>
         </table>
