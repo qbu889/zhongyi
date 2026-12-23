@@ -80,3 +80,34 @@ def test_unknown_kind_is_rejected(db_session):
     _index(db_session)
     with pytest.raises(ValueError):
         retriever.search(db_session, "桂枝汤", kinds=["nope"])
+
+
+def test_exact_query_repairs_traditional_typo_and_missing_suffix(db_session):
+    """E3 对抗样本：繁体/同音错字/漏汤尾都要落到正确规范方。"""
+    _index(db_session)
+    cases = [
+        ("小柴湖汤", "小柴胡汤"),
+        ("麻黃湯", "麻黄汤"),
+        ("桂支汤", "桂枝汤"),
+        ("桂枝加葛根", "桂枝加葛根汤"),
+    ]
+    for query, expected in cases:
+        result = retriever.search(db_session, query, kinds=["formula"], top=5)
+        assert result.hits, query
+        top = result.hits[0]
+        assert (top.ref_type, top.title, top.match) == ("formula", expected, MATCH_EXACT), query
+    # 语料里另有一个候选方「桂技汤」；错字归并必须优先正式方「桂枝汤」，不得猜成它。
+    assert retriever.search(db_session, "桂支汤", kinds=["formula"], top=5).hits[0].title != "桂技汤"
+
+
+def test_exact_query_repairs_three_char_herb_typo(db_session):
+    _index(db_session)
+    top = retriever.search(db_session, "桑柏皮", kinds=["herb"], top=3).hits[0]
+    assert (top.ref_type, top.title, top.match) == ("herb", "桑根白皮", MATCH_EXACT)
+
+
+def test_herb_name_is_not_expanded_into_formula_suffix(db_session):
+    """防过度修复：酸枣仁是药名，不得因存在「酸枣仁汤」就把药名精确通道挤到第二。"""
+    _index(db_session)
+    top = retriever.search(db_session, "酸枣仁", top=3).hits[0]
+    assert (top.ref_type, top.title, top.match) == ("herb", "酸枣", MATCH_EXACT)

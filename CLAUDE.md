@@ -34,7 +34,7 @@ e2e 后端固定 8001、前端 3000；`ADMIN_TOKEN` 必须 ≥16 字符，仓库
 ## Architecture map
 - `backend/app/etl/` — 语料解析与入库。`loaders.py::load_corpus` 幂等 upsert；`pending_formula_name` 的人工字段（decision/decided_by/decided_at/decided_name/decision_note）重跑只刷新置信度等 ETL 字段，不得被覆盖。`decision=confirmed_new` 在下次重建时按 `decided_name` 新建 `formula`（anchor=`admin_confirmed`，只建方、不造组成/剂量；同名既有方 DO NOTHING）。
 - `backend/app/db/models.py` + `schema.py::IDEMPOTENT_DDL` — **任何新列/索引都要同时改两处**（models 用于 create_all，DDL 用于旧库幂等升级）；schema 变更补测试并跑全量。
-- `backend/app/search/` — 精确/字面/向量检索与锚点；`app/rag/` — 意图分类 A–F、门禁拒答、剂量工具、Schema 与 SSE 编排。剂量只来自语料换算：无 `dose_g` 时如实标「未换算/仅计数/未记载」，不造克数。
+- `backend/app/search/` — 精确/字面/向量检索与锚点；`query.py::normalize_query` 先做空白与常见繁体→简体归一（`traditional.py`，仅查询侧）；精确通道对加减方漏「汤」尾、方名/三字药名同长 1 字错字有受限回退，冲突时优先 `confirmed` 正式方，未命中无歧义才返回。`app/rag/` — 意图分类 A–F、门禁拒答、剂量工具、Schema 与 SSE 编排。剂量只来自语料换算：无 `dose_g` 时如实标「未换算/仅计数/未记载」，不造克数。
 - `backend/app/api/chat.py` — 会话全部用不透明 token（`/^[A-Za-z0-9_-]{16,64}$/`，旧数字 id 一律 404）；反馈与问答日志通过 `answer_log.qa_log_id` 关联。写路径触发保留期清理（`app/db/retention.py`，默认 30 天）。
 - `backend/app/api/admin/` — `/api/admin/*` 全部 fail-closed（未配 `ADMIN_TOKEN` 503）；写请求校验 Origin（`ADMIN_ALLOWED_ORIGINS`，未配时同源，`null` 拒绝）；错误形状统一 `{"detail":{"code","message"}}`（不要退化成 FastAPI 422 数组）。
 - `frontend/app/` + `components/` + `lib/` — 管理端组件 `QualitySection`（表内筛选，导出仍全量）、`PendingTable`（三动作 + 判定依据 + 留痕）、`LogsDashboard`（五卡、分类分布、反馈标记列）；`lib/admin.ts` 的响应类型对着后端 pydantic dump 维护。

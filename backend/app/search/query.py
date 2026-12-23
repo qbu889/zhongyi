@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from app.etl import identity
 from app.etl.normalizers import norm
+from app.search.traditional import to_simplified
 
 _WS = re.compile(r"\s+")
 _CJK_WS = re.compile(r"(?<=[一-鿿])\s+(?=[一-鿿])")
@@ -60,7 +61,8 @@ class Hit:
 
 def normalize_query(q: str) -> str:
     # 中文词之间没有空格语义：`桂枝 汤` 必须命中 `桂枝汤`；拉丁词之间的空格保留。
-    return _WS.sub(" ", _CJK_WS.sub("", norm(q or "").strip()))
+    text = to_simplified(norm(q or "").strip())
+    return _WS.sub(" ", _CJK_WS.sub("", text))
 
 
 def formula_query(q: str) -> str:

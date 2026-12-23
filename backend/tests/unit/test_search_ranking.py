@@ -18,6 +18,14 @@ def test_normalize_query_removes_spaces_between_cjk_chars():
     assert q.normalize_query("bge m3") == "bge m3"     # 拉丁词之间的空格有意义，保留
 
 
+def test_normalize_query_maps_common_traditional_chars():
+    """繁体查询先归一为简体再进精确/字面通道；简体本身不得被改写。"""
+    assert q.normalize_query("麻黃湯") == "麻黄汤"
+    assert q.normalize_query("咳嗽氣喘痰白") == "咳嗽气喘痰白"
+    assert q.normalize_query("怎麼辦") == "怎么办"
+    assert q.normalize_query("桂枝汤") == "桂枝汤"
+
+
 def test_literal_score_is_ngram_coverage():
     assert q.literal_score("汗出恶风", "太阳病，汗出恶风者") == 1.0
     assert q.literal_score("汗出恶风", "太阳病，头痛发热") == 0.0

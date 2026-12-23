@@ -58,21 +58,31 @@ def _exact_hits(session, q: str, kinds: set[str]) -> list[qmod.Hit]:
     hits: list[qmod.Hit] = []
 
     if "formula" in kinds:
-        alias_formula_ids = select(FormulaAlias.formula_id).where(
-            FormulaAlias.name == fq,
-            FormulaAlias.kind != "加减写法",   # 该 kind 的 name 是母方名，不是本方别名
-        )
-        for fid, name in session.execute(
-                select(Formula.id, Formula.canonical_name)
-                .where(or_(Formula.canonical_name == fq, Formula.id.in_(alias_formula_ids)))
-                .order_by(Formula.id)):
+        rows = _exact_formula_rows(session, fq)
+        if not rows:
+            # 查询规范化回退：漏「汤」尾的加减方（桂枝加葛根）→ 先尝试补「汤」整名；
+            # 仍无命中再对 3–6 字、以剂型字结尾的方名做同长 1 字错字纠正。
+            repaired = _repair_formula_query(session, fq)
+            if repaired:
+                rows = _exact_formula_rows(session, repaired)
+        for fid, name in rows:
             hits.append(qmod.Hit("formula", fid, name, "", 1.0, qmod.MATCH_EXACT, ""))
 
     if "herb" in kinds:
-        for hid, name in session.execute(
-                select(Herb.id, Herb.name)
-                .where(or_(Herb.name == q, any_(Herb.alias) == q))
-                .order_by(Herb.id)):
+        herb_rows = list(session.execute(
+            select(Herb.id, Herb.name)
+            .where(or_(Herb.name == q, any_(Herb.alias) == q))
+            .order_by(Herb.id)))
+        if not herb_rows and not any(h.ref_type == "formula" for h in hits):
+            # 三字药名同长 1 字错字（桑柏皮→桑白皮/桑根白皮）：仅在无方/药精确命中时兜底；
+            # 多个候选并列则放弃，避免把普通三字词猜成药材。
+            repaired_name = _repair_herb_query(session, q)
+            if repaired_name:
+                herb_rows = list(session.execute(
+                    select(Herb.id, Herb.name)
+                    .where(or_(Herb.name == repaired_name, any_(Herb.alias) == repaired_name))
+                    .order_by(Herb.id)))
+        for hid, name in herb_rows:
             hits.append(qmod.Hit("herb", hid, name, "", 1.0, qmod.MATCH_EXACT, ""))
 
     if "acupoint" in kinds:
@@ -95,6 +105,90 @@ def _exact_hits(session, q: str, kinds: set[str]) -> list[qmod.Hit]:
                     seen.add(aid)
                     hits.append(qmod.Hit("acupoint", aid, name, "", 1.0, qmod.MATCH_EXACT, ""))
     return hits
+
+
+_FORM_DOSE_ENDINGS = ("汤", "散", "丸", "饮", "膏", "丹")
+_CJK_ONLY = __import__("re").compile(r"^[\u4e00-\u9fff]+$")
+
+
+def _exact_formula_rows(session, name: str) -> list[tuple[int, str]]:
+    alias_formula_ids = select(FormulaAlias.formula_id).where(
+        FormulaAlias.name == name,
+        FormulaAlias.kind != "加减写法",   # 该 kind 的 name 是母方名，不是本方别名
+    )
+    return list(session.execute(
+        select(Formula.id, Formula.canonical_name)
+        .where(or_(Formula.canonical_name == name, Formula.id.in_(alias_formula_ids)))
+        .order_by(Formula.id)))
+
+
+
+def _repair_herb_query(session, q: str) -> str | None:
+    """三字药名的同长 1 字错字回退（如 桑柏皮 → 桑白皮）。"""
+    if len(q) != 3 or not _CJK_ONLY.match(q) or q.endswith(_FORM_DOSE_ENDINGS):
+        return None
+    scored: dict[str, int] = {}
+    for name, alias in session.execute(select(Herb.name, Herb.alias)):
+        for cand in [name, *(alias or [])]:
+            if not cand or len(cand) != 3:
+                continue
+            if sum(1 for a, b in zip(q, cand) if a != b) != 1:
+                continue
+            rank = 0 if cand == name else 1
+            if cand not in scored or rank < scored[cand]:
+                scored[cand] = rank
+    if not scored:
+        return None
+    best = min(scored.values())
+    winners = [n for n, sc in scored.items() if sc == best]
+    return winners[0] if len(winners) == 1 else None
+
+def _repair_formula_query(session, fq: str) -> str | None:
+    """把明显笔误/漏尾的方名还原为库内已存在的规范名；只在精确命中为空时调用。
+
+    1) 漏剂型尾：`桂枝加葛根` → `桂枝加葛根汤`（仅查规范名/非加减别名）。
+    2) 同长 1 字错字：`小柴湖汤` → `小柴胡汤`、`桂支汤` → `桂枝汤`。
+       多候选时优先 `status=confirmed`（语料已有的正式方）再优先规范名；仍并列则放弃，
+       避免把用户查询猜成错误方（例如候选方「桂技汤」不得压过正式方「桂枝汤」）。
+    """
+    if not fq or not _CJK_ONLY.match(fq) or len(fq) < 3:
+        return None
+    # 仅加减方允许补「汤」尾，避免把普通药名（酸枣仁）误扩成方名（酸枣仁汤）。
+    if (not fq.endswith(_FORM_DOSE_ENDINGS)
+            and any(k in fq for k in ("加", "去", "减"))):
+        rows = session.execute(
+            select(Formula.canonical_name).where(Formula.canonical_name == fq + "汤")
+            .union(select(FormulaAlias.name).where(FormulaAlias.name == fq + "汤",
+                                                    FormulaAlias.kind != "加减写法"))
+        ).scalars().all()
+        if rows:
+            return fq + "汤"
+    if len(fq) > 6 or not fq.endswith(_FORM_DOSE_ENDINGS):
+        return None
+
+    entries: list[tuple[str, bool, str]] = []
+    for name, status in session.execute(select(Formula.canonical_name, Formula.status)):
+        entries.append((name, True, status or "candidate"))
+    for name, status in session.execute(
+            select(FormulaAlias.name, Formula.status)
+            .join(Formula, Formula.id == FormulaAlias.formula_id)
+            .where(FormulaAlias.kind != "加减写法")):
+        entries.append((name, False, status or "candidate"))
+    scored: dict[str, tuple[int, int]] = {}
+    for name, is_canonical, status in entries:
+        if not name or len(name) != len(fq):
+            continue
+        diff = sum(1 for a, b in zip(fq, name) if a != b)
+        if diff != 1:
+            continue
+        score = (0 if status == "confirmed" else 1, 0 if is_canonical else 1)
+        if name not in scored or score < scored[name]:
+            scored[name] = score
+    if not scored:
+        return None
+    best = min(scored.values())
+    winners = [n for n, sc in scored.items() if sc == best]
+    return winners[0] if len(winners) == 1 else None
 
 
 def _allowed_ids(session, section: str) -> tuple[set[int], set[int]]:
