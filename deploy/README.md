@@ -11,6 +11,7 @@
 | `ADMIN_ALLOWED_ORIGINS` | `https://example.com`（与浏览器地址栏完全一致，含非 443 端口） | 管理端写请求 Origin 校验白名单；`null` 一律拒绝 |
 | `ADMIN_COOKIE_SECURE` | `1` | 仅在 HTTPS 入口后开启；明文 http 下开启会让 cookie 不回传 |
 | `QUERY_RETENTION_DAYS` | 默认 `30`（`0` 关闭） | 问答原文保留期 |
+| `LLM_API_KEY` / `LLM_BASE_URL` / `LLM_MODEL` | 可选，默认留空 / OpenAI 官方地址 / `gpt-4o-mini` | OpenAI 兼容接口，仅润色 prose、问诊检索改写与灰框；留空使用确定性 FakeLlm |
 
 ## 2. 证书与启动
 

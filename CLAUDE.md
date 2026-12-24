@@ -38,6 +38,7 @@ e2e 后端固定 8001、前端 3000；`ADMIN_TOKEN` 必须 ≥16 字符，仓库
 - `backend/app/api/chat.py` — 会话全部用不透明 token（`/^[A-Za-z0-9_-]{16,64}$/`，旧数字 id 一律 404）；反馈与问答日志通过 `answer_log.qa_log_id` 关联。写路径触发保留期清理（`app/db/retention.py`，默认 30 天）。
 - `backend/app/api/admin/` — `/api/admin/*` 全部 fail-closed（未配 `ADMIN_TOKEN` 503）；写请求校验 Origin（`ADMIN_ALLOWED_ORIGINS`，未配时同源，`null` 拒绝）；错误形状统一 `{"detail":{"code","message"}}`（不要退化成 FastAPI 422 数组）。
 - `frontend/app/` + `components/` + `lib/` — 管理端组件 `QualitySection`（表内筛选，导出仍全量）、`PendingTable`（三动作 + 判定依据 + 留痕）、`LogsDashboard`（五卡、分类分布、反馈标记列）；`lib/admin.ts` 的响应类型对着后端 pydantic dump 维护。
+- `backend/app/rag/llm.py` — 默认 `FakeLlm`（确定性、不联网）；配 `LLM_API_KEY` 才走 `OpenAiCompatibleLlm`（`LLM_BASE_URL`/`LLM_MODEL` 可覆盖），LLM 只写 prose/检索改写/灰框，绝不写结构化字段、剂量和引用；`compose` 已透传三项环境变量。
 - `backend/evals/` — 检索评测 `retrieval_gold.jsonl`（99 条）与 `run.py`；阈值与 embedding 后端绑定，换模型必须重测，不得沿用旧阈值。
 
 ## Product / safety invariants

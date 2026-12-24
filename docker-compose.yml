@@ -44,6 +44,10 @@ services:
       ADMIN_COOKIE_SECURE: ${ADMIN_COOKIE_SECURE:-0}
       # E2-②：问答原文保留期（天，默认 30；到期清空 query/reason，保留统计字段）
       QUERY_RETENTION_DAYS: ${QUERY_RETENTION_DAYS:-30}
+      # 可选外部 LLM（仅润色 prose / 检索语改写 / 问诊灰框，不写结构化字段与剂量）
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
+      LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
       HF_HOME: /cache/huggingface
       # 模型已缓存但外网不通时置 1（HF 默认会去 huggingface.co 探元数据，可能卡在 SYN_SENT）
       HF_HUB_OFFLINE: ${HF_HUB_OFFLINE:-0}

@@ -15,6 +15,7 @@
 | 浏览 | 方剂 / 中药 / 穴位 / 医案 / 辨证框架详情与检索联想 |
 | 管理端 | `/admin` 总览与重建（preview / force / 版本历史）、`/admin/quality` 质量报告七面（筛选 + 四表 CSV）、`/admin/logs` 日志看板（分类分布、👍/👎 标记、拒答榜、反馈）、`/admin/pending` 候选方名审核（归并即时生效、确认独立方登记、判定依据留痕） |
 | 评测 | `backend/evals/` 检索评测集（99 条 gold）与脚本；Hashing / BGE-M3 两档阈值 |
+| 外部 LLM（可选） | 设 `LLM_API_KEY`（可选 `LLM_BASE_URL`、`LLM_MODEL`，OpenAI 兼容接口）启用，仅润色 prose、润色问诊检索语与生成灰框；不写结构化字段、剂量或引用；未配置时用确定性 `FakeLlm`，不联网 |
 
 ## 目录
 
