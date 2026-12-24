@@ -127,6 +127,39 @@ def parse_ancient(path):
         out[name] = herbs
     return out
 
+# 解析噪声（与 backend/app/etl/herb_vocab.py 的 NOISE_MARKERS 同源，另加方#28 的「孕期/到」）：
+# 「每次」「水煮成」「合浸泡」「火熬煮」「孕期」「到」是服法/频次，不是药味。
+# 「取乌头」「片大枣」这类带取用/切片前缀的 token 先剥前缀再保留真药（乌头/大枣）。
+NOISE_MARKERS = ("每", "煮", "成", "泡", "熬", "孕期", "到")
+
+
+def is_multi_formula_row(name_field):
+    """一行写多个方（方#28 四方、#133 四方、#182 三方、#202 两方、#137 三方）→ 无法归属药味，跳过。
+
+    判据只看「方名段」：`·` 后的尾段按逗号/顿号拆出 ≥2 个方名；或尾段有「和」连接两个方名；
+    或 `·` 前含逗号分隔的 ≥2 个方名（#137 尾段为 `—`）。病证描述中逗号分隔的症状不算方名。
+    """
+    tail = name_field.split('·')[-1].strip()
+    parts = [p.strip(' .。') for p in re.split(r'[,，、]', tail) if p.strip(' .。')]
+    if len([p for p in parts if FORM_RE.search(p)]) >= 2:
+        return True
+    if '和' in tail and len(FORM_RE.findall(tail)) >= 2:
+        return True
+    head = name_field.split('·')[0]
+    forms = re.findall(r'[一-鿿]{2,10}[' + FORMS + ']', head)
+    return len(set(forms)) >= 2 and bool(re.search(r'[,，、]', head))
+
+
+def clean_gram_herb(raw):
+    """清理单个药味 token；返回 None 表示服法/动作噪声（不进入交叉校验集合）。"""
+    name = raw.strip()
+    if len(name) >= 3 and name[0] in '取片':
+        name = name[1:]
+    if any(marker in name for marker in NOISE_MARKERS):
+        return None
+    return normalize(name)
+
+
 def parse_gram(path):
     """经典配方库 -> {方名: [版本列表]}，每版本={药材: 克数}"""
     src = open(path, encoding='utf-8').read()
@@ -136,6 +169,7 @@ def parse_gram(path):
         parts = [p.strip() for p in ln.strip('|').split('|')]
         if len(parts) < 3 or parts[0] == '#': continue
         name_field, comp = parts[1], parts[2]
+        if is_multi_formula_row(name_field): continue   # 一行多方：不猜药味归属，交人工
         base = formula_base(name_field)
         if base is None: continue          # 抽不出真方名：跳过而非塞进幽灵键 "—"
         # 按逗号分割，精确提取 [药材][数字/半]
@@ -143,7 +177,8 @@ def parse_gram(path):
         for seg in comp.split(','):
             mm = re.match(r'\s*([一-鿿]{2,4})\s*(半|[0-9]+(?:\.[0-9]+)?)', seg)
             if mm:
-                nm = normalize(mm.group(1))
+                nm = clean_gram_herb(mm.group(1))
+                if nm is None: continue
                 num = cn_to_num(mm.group(2)) if mm.group(2) == '半' else float(mm.group(2))
                 herbs[nm] = round(num, 1)
         if herbs: out.setdefault(base, []).append(herbs)

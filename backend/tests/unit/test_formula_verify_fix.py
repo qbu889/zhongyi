@@ -43,8 +43,9 @@ def test_fang_suffix_split_brain_resolved(gram):
 def test_modified_formulas_no_longer_merged_into_parent(gram):
     # 旧正则把「桂枝汤加葛根」切成「桂枝汤」，造成 9 个伪版本（其中 5 行是别的方）
     assert "桂枝汤加葛根" in gram
-    assert len(gram["桂枝汤"]) == 5, "4 行真桂枝汤 + 方#28 一行四方的残留误挂（见下方 xfail）"
-    assert max(len(v) for v in gram.values()) == 5     # 旧实现是 43，且全塞在幽灵键上
+    # 4 行真桂枝汤；方#28 一行四方已跳过（见 test_multi_formula_row_and_noise_tokens_are_excluded）
+    assert len(gram["桂枝汤"]) == 4
+    assert max(len(v) for v in gram.values()) == 5     # 小柴胡汤 5 行，语料实际；旧实现是 43
 
 
 def test_no_key_holds_more_versions_than_the_corpus_names(gram):
@@ -68,22 +69,25 @@ def test_no_key_holds_more_versions_than_the_corpus_names(gram):
 
 def test_match_rate_measured_on_real_corpus(anc, gram):
     # 修正后的真实配对规模：交集 77（旧实现是 70，其中含误合并的假阳性）；
-    # 250 行中 184 行能归属方名，余 66 行返回 None → pending_formula_name（D7 预期行为）
+    # 250 行中 180 行能归属方名（5 行一行多方的跳过，另有 65 行抽不出方名 → None）
     common = set(anc) & set(gram)
     assert len(common) == 77
-    assert sum(len(v) for v in gram.values()) == 184
-    assert len(gram) == 138
+    assert sum(len(v) for v in gram.values()) == 180
+    assert len(gram) == 136
 
 
-@pytest.mark.xfail(
-    reason="已知缺口（Task 10 药材词表校验）：方#28「孕期 1,」被 parse_gram 当药味抽出，"
-    "且该行仍按正则命中的首个方名（桂枝汤）归属，未拆成四方",
-    strict=True,
-)
-def test_known_gap_non_herb_token_and_multi_name_row(gram):
+def test_multi_formula_row_and_noise_tokens_are_excluded(anc, gram):
+    """一行多方（方#28 等）不再把药味误挂到首个方；服法/频次 token 不进药味集合。"""
     herbs = {h for versions in gram.values() for v in versions for h in v}
-    assert "孕期" not in herbs
-    assert "桂枝汤" not in gram or all("孕期" not in v for v in gram["桂枝汤"])
+    for noisy in ("孕期", "水煮成", "每次", "每日", "每天", "合浸泡", "取乌头", "片大枣"):
+        assert noisy not in herbs, noisy
+    assert len(gram["桂枝汤"]) == 4
+    assert "三黄汤,小续命汤,白术附子汤" not in gram
+    assert not [k for k in gram if k.startswith("分消汤和")]
+    # 前缀剥离保留真药：方中「取乌头」「片大枣」分别应归为乌头/大枣（若该方仍保留）
+    all_herbs = set().union(*[set(v) for versions in gram.values() for v in versions])
+    assert "乌头" in all_herbs and "大枣" in all_herbs
+    assert anc  # 交叉校验另一侧保持可解析
 
 
 

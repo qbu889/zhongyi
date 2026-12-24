@@ -577,6 +577,7 @@ formula_variant_pair(formula_id, variant_a, variant_b, pairing_method /*declared
 > ⑭ **检索查询归一化：繁体/错字/漏尾兜底**（2026-12-24）：新增 `app/search/traditional.py`（218 个中医问句/古籍常用繁→简字，纯标准库，仅作用于查询字符串），`normalize_query` 先转简体再处理空白；`retriever._repair_formula_query` 在方名精确通道为空时：① 仅对含「加/去/减」的加减方查询补「汤」尾（避免把普通药名如「酸枣仁」误扩成「酸枣仁汤」）；② 对 3–6 字以剂型字（汤/散/丸/饮/膏/丹）结尾的方名做同长 1 字错字纠正，多候选按 `status=confirmed` 优先、再规范名优先，仍并列则放弃（「桂支汤」必须落正式方「桂枝汤」，不得被候选方「桂技汤」压过）。`retriever._repair_herb_query` 对三字药名且无方/药精确命中时做同长 1 字兜底（「桑柏皮」→「桑白皮」→ 桑根白皮）。E3 hashing 复测（`zhongyi_e2e`）：88 条标注 **R@1 0.896 / R@5 0.983 / R@10 0.996 / MRR 0.983**（原 0.839 / 0.938 / 0.951 / 0.929）；**adversarial 7 条 R@1/R@5/R@10/MRR 全部 1.000**（原 0.286/0.429/0.429/0.321）；`herb_modern` 保持 1.000；拒答 11 条不变（exact_hits=0、top1 mean 0.183）。**仍存边界**：`pipeline_sample` 的 P01 在**全库混合 Top-10** 里「桑根白皮」排第 11（草药单面 kinds=herb 时在 Top-10，已有验收用例）；综合问法 R@10 0.833 不变；**BGE-M3 复测（2026-12-24，临时库 `zhongyi_bge_eval` 离线从零重建 `chunks=1818`，评测后已删除临时库）**：88 条标注 **R@1 0.918 / R@5 0.985 / R@10 0.991 / MRR 1.000**；adversarial 7 条全 1.000；`framework_topic` 与 `formula_modified` 等保持 1.000；拒答 11 条不变（exact_hits=0、top1 mean 0.454 / max 0.528，低于 0.55 阈值）；`pipeline_sample` R@10 0.583 仍为边界（P01 缺 1/3、P02 缺 2/4）。
 > - **回归**（2026-12-24 检索归一化）：后端全量 `pytest -q` → **459 passed, 1 deselected, 1 xfailed**（新增 1 条归一化单词测试 + 3 条检索 DB 用例：繁体/错字/漏尾与正式方优先、桑柏皮、酸枣仁防误扩）；其余前端无改动未重跑。
 > ⑮ **Compose 透传可选外部 LLM 配置**（2026-12-24）：`docker-compose.yml` 的 backend 环境新增 `LLM_API_KEY=${LLM_API_KEY:-}`、`LLM_BASE_URL=${LLM_BASE_URL:-https://api.openai.com/v1}`、`LLM_MODEL=${LLM_MODEL:-gpt-4o-mini}`（未配置 key 仍走 `FakeLlm`，行为不变）；README/CLAUDE 补说明。`docker compose config -q` 通过。
+> ⑯ **旧交叉校验脚本的已知缺口收口**（2026-12-24）：`scripts/formula_verify.py::parse_gram` 增加服法/频次噪声过滤（同 `herb_vocab.NOISE_MARKERS` 口径，另加「孕期/到」）、`取/片` 前缀清理（保留乌头/大枣）与一行多方跳过（`is_multi_formula_row`，命中方#28/#133/#137/#182/#202）；不再把「孕期」等当药味，也不再把四方共用行整挂到桂枝汤。重生成 `distilled/03-金匮/方剂交叉校验.md`（共有 77 首 / 差异 257 项）；`parse_gram` 键数 136、版本数 180（原 138/184）；`tests/unit/test_formula_verify_fix.py` 的 strict xfail 改为常规通过用例。该报告文件不进入后端索引（`corpus.py` 排除），无需重建索引。回归：后端全量 `pytest -q` → **460 passed, 1 deselected**（原 459 passed + 1 xfailed；strict xfail 转为常规通过用例）。
 
 
 ---
@@ -742,11 +743,15 @@ formula_variant_pair(formula_id, variant_a, variant_b, pairing_method /*declared
 | 两库交集 | 70（含假阳性） | **77**（真实） |
 | 250 行归属拆解 | 54 行退化为 `—` | 脚本口径 **184 可归属 / 63 抽不出名 / 3 有名无药味**；后端另加头段兜底后为 **63→57**（见 C-8） |
 
-**修正后仍存在的两个已知缺口（已进 `pytestmark=xfail(strict)`，不静默）**：
-1. **`parse_gram` 的药味正则 `[一-鿿]{2,4}` 会吞动词短语**——实测产物里出现
-   `取乌头`、`水煮成`、`每次`、`孕期` 这类非药味 token（乌头桂枝汤、方#28 可见）。
-   根因是无药材词表约束；对策 = Task 10 的词表校验（本经 379 名 + 别名 + 后世常用名如 党参/黄芪，
-   注意后者**不在**本经词表内，不能用 379 名单当唯一判据）。
+**修正后仍存在的两个已知缺口（原先进 `xfail(strict)`；缺口 1 已于 2026-12-24 收口）**：
+1. ~~**`parse_gram` 的药味正则 `[一-鿿]{2,4}` 会吞动词短语**——实测产物里出现
+   `取乌头`、`水煮成`、`每次`、`孕期` 这类非药味 token（乌头桂枝汤、方#28 可见）。~~
+   **2026-12-24 已修**：`scripts/formula_verify.py` 增加 `NOISE_MARKERS`（每/煮/成/泡/熬/孕期/到）
+   与 `clean_gram_herb`（`取乌头`→乌头、`片大枣`→大枣，其余服法/频次 token 丢弃）；
+   `is_multi_formula_row` 跳过一行多方（方#28/#133/#137/#182/#202，不猜药味归属）。
+   复测：`parse_gram` 键数 **136**、版本数 **180**（原 138/184，减少的 4 版正是多方可归属的误挂行）、
+   与经方组成交集 **77** 不变；`distilled/03-金匮/方剂交叉校验.md` 已用新脚本重生成。
+   原 strict xfail 用例已转为常规通过断言（`test_multi_formula_row_and_noise_tokens_are_excluded`）。
 2. **合方未建模** → 已于 2026-10-28 定稿为 D9–D11（见 §5.6 与本附录第 8 节），Task 6 落地。
 
 **8. 合方实测（D9–D11 依据，2026-10-28）**
